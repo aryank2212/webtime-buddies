@@ -1,0 +1,13 @@
+{
+  "name": "webtime-buddies-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sync server for Webtime Buddies browser extension",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

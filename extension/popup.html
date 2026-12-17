@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Webtime Buddies</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <span class="logo-dot"></span>
+          <span class="logo-dot"></span>
+        </div>
+        <div>
+          <p class="eyebrow">Shared focus, friendly stakes</p>
+          <h1>Webtime <span class="serif">Buddies</span></h1>
+        </div>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Offline</span>
+      </div>
+    </header>
+
+    <section class="panel me-panel">
+      <div class="me-row">
+        <div>
+          <p class="label">You</p>
+          <p class="me-name" id="meName">—</p>
+          <p class="me-meta" id="meMeta">No room yet</p>
+        </div>
+        <div class="me-time">
+          <p class="label">Today</p>
+          <p class="time-big" id="myTimeToday">0m</p>
+        </div>
+      </div>
+      <div class="current-site">
+        <p class="label">Currently on</p>
+        <p class="site-name" id="currentSite">Nothing tracked yet</p>
+        <p class="site-meta" id="currentMeta">Open a tab to start tracking</p>
+      </div>
+      <div class="me-stats">
+        <div class="stat">
+          <span class="stat-value" id="myStreak">0</span>
+          <span class="stat-label">day streak</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="myStars">0</span>
+          <span class="stat-label">stars</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="roomCount">0</span>
+          <span class="stat-label">in room</span>
+        </div>
+      </div>
+    </section>
+
+    <nav class="tabs" aria-label="Sections">
+      <button class="tab active" data-tab="buddies">Buddies</button>
+      <button class="tab" data-tab="streaks">Streaks</button>
+      <button class="tab" data-tab="treats">Treats</button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <main>
+      <section class="tab-panel active" id="tab-buddies">
+        <div class="panel-head">
+          <h2>Who's online</h2>
+          <p class="sub">Live activity from everyone in your room.</p>
+        </div>
+        <div id="buddiesList" class="buddies-list">
+          <div class="empty">Join a room in Settings to see your friends here.</div>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="tab-streaks">
+        <div class="panel-head">
+          <h2>Streak board</h2>
+          <p class="sub">Work more than your buddy each day to build a streak. Win 15 days in a row and earn a ⭐.</p>
+        </div>
+        <div id="streakList" class="streak-list"></div>
+        <div class="rule-card">
+          <p class="rule-title">The bet</p>
+          <p class="rule-text">If someone loses the streak, they owe the other a treat. Log it in the Treats tab so nobody "forgets".</p>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="tab-treats">
+        <div class="panel-head">
+          <h2>Treat counter</h2>
+          <p class="sub">Track what you owe and what you're owed.</p>
+        </div>
+
+        <div class="treat-summary">
+          <div class="treat-sum-box">
+            <p class="label">You owe</p>
+            <p class="treat-sum-value owe" id="youOwe">0</p>
+          </div>
+          <div class="treat-sum-box">
+            <p class="label">Owed to you</p>
+            <p class="treat-sum-value owed" id="owedToYou">0</p>
+          </div>
+        </div>
+
+        <form id="treatForm" class="treat-form">
+          <p class="label">Add a treat</p>
+          <div class="form-row">
+            <label class="field">
+              <span>Who owes?</span>
+              <select id="treatFrom"></select>
+            </label>
+            <label class="field">
+              <span>To whom?</span>
+              <select id="treatTo"></select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Amount</span>
+              <input type="number" id="treatAmount" min="0" step="0.01" placeholder="5.00" />
+            </label>
+            <label class="field">
+              <span>Currency</span>
+              <input type="text" id="treatCurrency" value="USD" maxlength="6" />
+            </label>
+          </div>
+          <label class="field">
+            <span>For what?</span>
+            <input type="text" id="treatNote" placeholder="Lost the 7-day streak..." maxlength="140" />
+          </label>
+          <button type="submit" class="btn primary">Add treat</button>
+          <p class="form-msg" id="treatMsg"></p>
+        </form>
+
+        <div class="panel-head small">
+          <h3>Treat ledger</h3>
+        </div>
+        <div id="treatList" class="treat-list">
+          <div class="empty">No treats yet. A bet's only real when it's written down.</div>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="tab-settings">
+        <div class="panel-head">
+          <h2>Settings</h2>
+          <p class="sub">Set your name, room, and server. Share the room code with your friend.</p>
+        </div>
+
+        <form id="settingsForm" class="settings-form">
+          <label class="field">
+            <span>Your display name</span>
+            <input type="text" id="nameInput" placeholder="Alex" maxlength="40" />
+          </label>
+          <label class="field">
+            <span>Room code (share this with your friend)</span>
+            <div class="input-row">
+              <input type="text" id="roomInput" placeholder="e.g. FOCUS-42" maxlength="20" />
+              <button type="button" class="btn ghost" id="genRoomBtn" title="Generate a room code">Generate</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Sync server URL</span>
+            <input type="text" id="serverInput" placeholder="ws://localhost:8787" />
+            <span class="hint">Run the included server locally or host it. Everyone in the room must use the same server.</span>
+          </label>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="trackingToggle" checked />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">
+              <strong>Track my web time</strong>
+              <small>Tracks active tab domain and time while you’re active.</small>
+            </span>
+          </label>
+
+          <div class="settings-actions">
+            <button type="submit" class="btn primary">Save & connect</button>
+            <button type="button" class="btn ghost" id="syncNowBtn">Sync now</button>
+          </div>
+          <p class="form-msg" id="settingsMsg"></p>
+        </form>
+
+        <div class="note-card">
+          <p class="note-title">About "browser detector" & incognito</p>
+          <p class="note-text">This extension detects your browser (Chrome, Edge, Brave, etc.) and shows it to your room. To track incognito windows too, you must manually allow it: open <code>chrome://extensions</code> → Webtime Buddies → Details → enable <strong>"Allow in Incognito"</strong>. Browsers block extensions from forcing this on for your privacy.</p>
+        </div>
+
+        <div class="note-card muted">
+          <p class="note-title">Privacy note</p>
+          <p class="note-text">When tracking is on, the extension shares your active tab's domain/title, browser, and time with people in your room via the server you configure. Use it with people you trust.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="footSync">Not synced yet</span>
+      <span class="foot-sep">·</span>
+      <span id="footBrowser">Detecting browser…</span>
+    </footer>
+  </div>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>
