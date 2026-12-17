@@ -159,6 +159,7 @@ function roomSummary(room) {
 }
 
 const db = loadDB();
+const recentJoins = [];
 
 function buildUpdateZip() {
   try {
@@ -202,6 +203,9 @@ const server = createServer((req, res) => {
   }
   if (url.pathname === '/api/rooms') {
     return json(200, { rooms: Object.values(db.rooms).map(roomSummary) });
+  }
+  if (url.pathname === '/api/diagnostics') {
+    return json(200, { recentJoins, now: Date.now() });
   }
   if (url.pathname === '/api/extension/update') {
     return json(200, {
@@ -277,6 +281,14 @@ wss.on('connection', ws => {
       member.lastSeen = Date.now();
       ws._roomCode = roomCode;
       ws._userId = userId;
+      recentJoins.unshift({
+        at: Date.now(),
+        room: roomCode,
+        name,
+        version: String(msg.version || 'unknown').slice(0, 20)
+      });
+      recentJoins.length = Math.min(recentJoins.length, 50);
+      console.log('join', roomCode, name, recentJoins[0].version);
       saveDB(db);
       ws.send(JSON.stringify({ type: 'joined', room: publicRoomState(room), userId }));
       broadcast(roomCode);

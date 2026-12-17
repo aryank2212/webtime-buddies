@@ -86,7 +86,8 @@ function render(data) {
   const me = room ? (room.members || []).find(m => m.id === s.userId) : null;
   const connected = !!(s.wsReady && room);
 
-  $('statusText').textContent = connected ? 'Live' : (s.roomCode ? 'Connecting…' : 'No room');
+  $('statusText').textContent = connected ? 'Live' : (s.lastError ? 'Connection issue' : (s.roomCode ? 'Connecting…' : 'No room'));
+  $('statusText').title = s.lastError || '';
   $('statusText').className = 'status ' + (connected ? 'online' : (s.roomCode ? 'pending' : ''));
   $('meName').textContent = s.name || 'Me';
   $('meMeta').textContent = s.roomCode ? `Room ${s.roomCode}` : 'Join a room';

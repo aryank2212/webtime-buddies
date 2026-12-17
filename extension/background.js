@@ -48,7 +48,8 @@ function domainFromUrl(url) {
 async function getState() {
   const data = await chrome.storage.local.get([
     'userId', 'name', 'roomCode', 'trackingEnabled', 'localTotals',
-    'starsSeen', 'updateAvailable', 'lastUpdateCheck', 'updateError'
+    'starsSeen', 'updateAvailable', 'lastUpdateCheck', 'updateError',
+    'lastRoomState', 'lastSyncAt', 'lastError'
   ]);
   if (!data.userId) {
     data.userId = crypto.randomUUID();
@@ -125,7 +126,13 @@ async function connectWS() {
   ws.onopen = async () => {
     wsReady = true;
     const s = await getState();
-    ws.send(JSON.stringify({ type: 'join', roomCode: s.roomCode, userId: s.userId, name: s.name || 'Me' }));
+    ws.send(JSON.stringify({
+      type: 'join',
+      roomCode: s.roomCode,
+      userId: s.userId,
+      name: s.name || 'Me',
+      version: chrome.runtime.getManifest().version
+    }));
     sendActivity(true).catch(() => {});
   };
 
@@ -136,8 +143,11 @@ async function connectWS() {
     } catch {
       return;
     }
-    if (msg.type === 'room_state') {
-      await chrome.storage.local.set({ lastRoomState: msg.room, lastSyncAt: Date.now() });
+    if (msg.type === 'pong') {
+      await chrome.storage.local.set({ lastError: null });
+    }
+    if (msg.type === 'joined' || msg.type === 'room_state') {
+      await chrome.storage.local.set({ lastRoomState: msg.room, lastSyncAt: Date.now(), lastError: null });
       const s = await getState();
       const me = (msg.room.members || []).find(m => m.id === s.userId);
       if (me) {
@@ -161,10 +171,12 @@ async function connectWS() {
   ws.onclose = () => {
     wsReady = false;
     ws = null;
+    chrome.storage.local.set({ lastError: 'Connection closed; retrying' }).catch(() => {});
     scheduleReconnect();
   };
   ws.onerror = () => {
     wsReady = false;
+    chrome.storage.local.set({ lastError: 'Could not reach the sync server' }).catch(() => {});
   };
 }
 
@@ -313,6 +325,7 @@ async function handleMessage(msg) {
     case 'get_status': {
       const state = await getState();
       await refreshCurrentTab();
+      if (state.roomCode && (!ws || ws.readyState !== WebSocket.OPEN)) connectWS();
       return {
         ok: true,
         state: {
@@ -324,6 +337,7 @@ async function handleMessage(msg) {
           localTotals: state.localTotals,
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
+          lastError: state.lastError || null,
           updateAvailable: state.updateAvailable || null,
           updateError: state.updateError || null,
           current,
@@ -421,6 +435,9 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === REPORT_ALARM) {
     await tick();
     await sendActivity(false);
+    if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'ping' }));
+    }
   }
   if (alarm.name === UPDATE_ALARM) await checkForUpdate(true);
 });
