@@ -1,5 +1,4 @@
 const DEFAULT_SERVER = 'wss://webtime.redclove.space';
-const CONFIG_URL = 'https://webtime.redclove.space/api/config';
 const UPDATE_URL = 'https://webtime.redclove.space/api/extension/update';
 const REPORT_ALARM = 'wtb-report';
 const UPDATE_ALARM = 'wtb-update';
@@ -48,15 +47,14 @@ function domainFromUrl(url) {
 
 async function getState() {
   const data = await chrome.storage.local.get([
-    'userId', 'name', 'roomCode', 'serverUrl', 'trackingEnabled', 'localTotals',
-    'starsSeen', 'updateAvailable', 'lastUpdateCheck'
+    'userId', 'name', 'roomCode', 'trackingEnabled', 'localTotals',
+    'starsSeen', 'updateAvailable', 'lastUpdateCheck', 'updateError'
   ]);
   if (!data.userId) {
     data.userId = crypto.randomUUID();
     await chrome.storage.local.set({ userId: data.userId });
   }
   if (data.trackingEnabled === undefined) data.trackingEnabled = true;
-  if (!data.serverUrl) data.serverUrl = DEFAULT_SERVER;
   if (!data.name) data.name = 'Me';
   if (!data.localTotals) data.localTotals = {};
   if (!data.roomCode) data.roomCode = '';
@@ -112,13 +110,13 @@ async function tick() {
 
 async function connectWS() {
   const state = await getState();
-  if (!state.roomCode || !state.serverUrl) {
+  if (!state.roomCode) {
     disconnectWS();
     return;
   }
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   try {
-    ws = new WebSocket(state.serverUrl);
+    ws = new WebSocket(DEFAULT_SERVER);
   } catch {
     scheduleReconnect();
     return;
@@ -189,13 +187,13 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(async () => {
     reconnectTimer = null;
     const state = await getState();
-    if (state.roomCode && state.serverUrl) connectWS();
+    if (state.roomCode) connectWS();
   }, 5000);
 }
 
 async function sendActivity(force = false) {
   const state = await getState();
-  if (!state.roomCode || !state.serverUrl) return;
+  if (!state.roomCode) return;
   if (!wsReady || !ws || ws.readyState !== WebSocket.OPEN) {
     connectWS();
     if (!force) return;
@@ -242,6 +240,7 @@ async function checkForUpdate(notify = true) {
     const available = compareVersions(info.version, currentVersion) > 0;
     await chrome.storage.local.set({
       updateAvailable: available ? info : null,
+      updateError: null,
       lastUpdateCheck: Date.now()
     });
     if (available && notify) {
@@ -254,6 +253,7 @@ async function checkForUpdate(notify = true) {
     }
     return info;
   } catch {
+    await chrome.storage.local.set({ updateAvailable: null, updateError: null });
     return null;
   }
 }
@@ -269,15 +269,41 @@ async function downloadUpdate() {
       conflictAction: 'uniquify',
       saveAs: false
     });
-    await chrome.storage.local.set({ updateDownloadId: downloadId });
-    chrome.notifications.create({
-      type: 'basic',
-      iconUrl: 'icons/icon128.png',
-      title: 'Update downloaded',
-      message: 'Open chrome://extensions and drag the downloaded ZIP there to install.'
+    await chrome.storage.local.set({ updateDownloadId: downloadId, updateError: null });
+    const done = await new Promise(resolve => {
+      const timer = setTimeout(() => {
+        chrome.downloads.onChanged.removeListener(listener);
+        resolve({ ok: false, error: 'Download did not finish' });
+      }, 15000);
+      const listener = delta => {
+        if (delta.id !== downloadId || !delta.state) return;
+        if (delta.state.current === 'complete') {
+          clearTimeout(timer);
+          chrome.downloads.onChanged.removeListener(listener);
+          resolve({ ok: true, downloadId });
+        } else if (delta.state.current === 'interrupted') {
+          clearTimeout(timer);
+          chrome.downloads.onChanged.removeListener(listener);
+          resolve({ ok: false, error: delta.error && delta.error.current || 'Download interrupted' });
+        }
+      };
+      chrome.downloads.onChanged.addListener(listener);
     });
-    return { ok: true, downloadId };
+    if (done.ok) {
+      await chrome.storage.local.set({ updateAvailable: null });
+      chrome.downloads.show(downloadId).catch(() => {});
+      chrome.notifications.create({
+        type: 'basic',
+        iconUrl: 'icons/icon128.png',
+        title: 'Update downloaded',
+        message: 'Drag the ZIP onto chrome://extensions to install.'
+      });
+    } else {
+      await chrome.storage.local.set({ updateError: done.error });
+    }
+    return done;
   } catch (err) {
+    await chrome.storage.local.set({ updateError: String(err) });
     return { ok: false, error: String(err) };
   }
 }
@@ -293,12 +319,13 @@ async function handleMessage(msg) {
           userId: state.userId,
           name: state.name,
           roomCode: state.roomCode,
-          serverUrl: state.serverUrl,
+          serverUrl: DEFAULT_SERVER,
           trackingEnabled: state.trackingEnabled,
           localTotals: state.localTotals,
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
           updateAvailable: state.updateAvailable || null,
+          updateError: state.updateError || null,
           current,
           wsReady
         }
@@ -308,7 +335,6 @@ async function handleMessage(msg) {
       const patch = {};
       if (typeof msg.name === 'string') patch.name = msg.name.slice(0, 40) || 'Me';
       if (typeof msg.roomCode === 'string') patch.roomCode = msg.roomCode.trim().toUpperCase().slice(0, 20);
-      if (typeof msg.serverUrl === 'string') patch.serverUrl = msg.serverUrl.trim() || DEFAULT_SERVER;
       if (typeof msg.trackingEnabled === 'boolean') patch.trackingEnabled = msg.trackingEnabled;
       await chrome.storage.local.set(patch);
       disconnectWS();
@@ -318,12 +344,6 @@ async function handleMessage(msg) {
         ws.send(JSON.stringify({ type: 'set_name', name: s.name }));
       }
       return { ok: true };
-    }
-    case 'use_default_server': {
-      await chrome.storage.local.set({ serverUrl: DEFAULT_SERVER });
-      disconnectWS();
-      await connectWS();
-      return { ok: true, serverUrl: DEFAULT_SERVER };
     }
     case 'connect':
       await connectWS();
@@ -363,7 +383,7 @@ async function handleMessage(msg) {
       await sendActivity(true);
       return { ok: true };
     case 'check_update':
-      return { ok: true, info: await checkForUpdate(true) };
+      return { ok: true, info: await checkForUpdate(!msg.silent) };
     case 'download_update':
       return await downloadUpdate();
     default:

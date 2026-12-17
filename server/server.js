@@ -1,9 +1,9 @@
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, statSync, unlinkSync, watch } from 'fs';
 import { randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
-import { join, resolve, basename } from 'path';
+import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -170,6 +170,13 @@ function buildUpdateZip() {
 }
 
 buildUpdateZip();
+
+const extWatcher = existsSync(EXT_DIR)
+  ? watch(EXT_DIR, { recursive: true }, () => {
+      clearTimeout(extWatcher.timer);
+      extWatcher.timer = setTimeout(buildUpdateZip, 300);
+    })
+  : null;
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);

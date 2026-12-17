@@ -72,8 +72,11 @@ function renderUpdate(info) {
   const show = !!(info && !updateDismissed);
   banner.hidden = !show;
   if (!show) return;
+  const s = status && status.state;
   $('updateTitle').textContent = `Update ${info.version}`;
-  $('updateText').textContent = 'Download and drag the ZIP onto chrome://extensions.';
+  $('updateText').textContent = s && s.updateError
+    ? `Download failed: ${s.updateError}`
+    : 'Download and drag the ZIP onto chrome://extensions.';
 }
 
 function render(data) {
@@ -227,7 +230,6 @@ function renderSettings(s) {
   const active = document.activeElement;
   if (active !== $('nameInput')) $('nameInput').value = s.name || '';
   if (active !== $('roomInput')) $('roomInput').value = s.roomCode || '';
-  if (active !== $('serverInput')) $('serverInput').value = s.serverUrl || 'wss://webtime.redclove.space';
   $('trackingToggle').checked = s.trackingEnabled !== false;
 }
 
@@ -244,7 +246,6 @@ $('settingsForm').addEventListener('submit', async e => {
     type: 'save_settings',
     name: $('nameInput').value.trim() || 'Me',
     roomCode: $('roomInput').value.trim().toUpperCase(),
-    serverUrl: $('serverInput').value.trim() || 'wss://webtime.redclove.space',
     trackingEnabled: $('trackingToggle').checked
   });
   msg($('settingsMsg'), res && res.ok ? 'Saved.' : (res && res.error) || 'Could not save.', !(res && res.ok));
@@ -265,8 +266,22 @@ $('syncNowBtn').addEventListener('click', async () => {
 });
 
 $('installUpdateBtn').addEventListener('click', async () => {
+  const btn = $('installUpdateBtn');
+  btn.disabled = true;
+  btn.textContent = 'Downloading…';
   const res = await send({ type: 'download_update' });
-  msg($('settingsMsg'), res && res.ok ? 'Downloaded. Drag the ZIP onto chrome://extensions.' : (res && res.error) || 'Could not download.', !(res && res.ok));
+  btn.disabled = false;
+  btn.textContent = 'Download';
+  if (res && res.ok) {
+    updateDismissed = true;
+    $('updateBanner').hidden = true;
+    msg($('settingsMsg'), 'Downloaded. Drag the ZIP onto chrome://extensions.');
+  } else {
+    const error = (res && res.error) || 'Could not download';
+    $('updateText').textContent = `Download failed: ${error}`;
+    msg($('settingsMsg'), error, true);
+    await refresh();
+  }
 });
 
 $('dismissUpdateBtn').addEventListener('click', () => {
@@ -313,5 +328,8 @@ $('treatList').addEventListener('click', async e => {
   await refresh();
 });
 
-refresh();
+(async () => {
+  try { await send({ type: 'check_update', silent: true }); } catch {}
+  await refresh();
+})();
 setInterval(refresh, 2000);
