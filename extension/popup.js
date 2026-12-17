@@ -50,6 +50,19 @@ function esc(str) {
   })[c]);
 }
 
+// Skip identical re-renders so entrance animations don't replay on every refresh.
+function setHtml(el, html) {
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+}
+
+function setOptions(el, html) {
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+}
+
 function initial(name) {
   const n = String(name || '?').trim();
   return n ? n[0].toUpperCase() : '?';
@@ -156,10 +169,10 @@ function todayKey() {
 function renderBuddies(s, room) {
   const box = $('buddiesList');
   if (!room || !room.members.length) {
-    box.innerHTML = '<div class="empty">Set a room code in Settings.</div>';
+    setHtml(box, '<div class="empty">Set a room code in Settings.</div>');
     return;
   }
-  box.innerHTML = [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0)).map(m => {
+  setHtml(box, [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0)).map(m => {
     const me = m.id === s.userId;
     const domain = m.current && m.current.domain;
     const live = !!m.studying;
@@ -174,33 +187,33 @@ function renderBuddies(s, room) {
           <strong class="time">${fmtDuration(m.todayMs || 0)}</strong>
         </div>
       </div>`;
-  }).join('');
+  }).join(''));
 }
 
 function renderMessageTargets(s, room) {
   const sel = $('messageTo');
   const prev = sel.value;
   const others = ((room && room.members) || []).filter(m => m.id !== s.userId);
-  sel.innerHTML = ['<option value="all">Everyone</option>']
+  setOptions(sel, ['<option value="all">Everyone</option>']
     .concat(others.map(m => `<option value="${esc(m.id)}">${esc(m.name || 'Anonymous')}</option>`))
-    .join('');
+    .join(''));
   if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
 }
 
 function renderStreaks(s, room) {
   const box = $('streakList');
   if (!room || !room.members.length) {
-    box.innerHTML = '<div class="empty">No room data yet.</div>';
+    setHtml(box, '<div class="empty">No room data yet.</div>');
     return;
   }
-  box.innerHTML = [...room.members]
+  setHtml(box, [...room.members]
     .sort((a, b) => (b.streak || 0) - (a.streak || 0) || (b.todayMs || 0) - (a.todayMs || 0))
     .map((m, i) => `
       <div class="item streak ${i === 0 && m.streak ? 'leader' : ''}">
         <div class="rank">${i + 1}</div>
         <div class="grow"><strong>${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</strong><small>${fmtDuration(m.todayMs || 0)} studied today</small></div>
         <div class="right"><strong>${m.streak || 0}d</strong><small>${m.stars ? `${m.stars} star${m.stars === 1 ? '' : 's'}` : ''}</small></div>
-      </div>`).join('');
+      </div>`).join(''));
 }
 
 function money(amount, currency) {
@@ -221,8 +234,8 @@ function renderTreats(s, room) {
   const options = members.length
     ? members.map(m => `<option value="${esc(m.id)}">${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</option>`).join('')
     : '<option value="">Join a room</option>';
-  from.innerHTML = options;
-  to.innerHTML = options;
+  setOptions(from, options);
+  setOptions(to, options);
   if (members.length) {
     from.value = members.some(m => m.id === prevFrom) ? prevFrom : s.userId;
     const other = members.find(m => m.id !== s.userId);
@@ -243,10 +256,10 @@ function renderTreats(s, room) {
 
   const box = $('treatList');
   if (!treats.length) {
-    box.innerHTML = '<div class="empty">No treats yet.</div>';
+    setHtml(box, '<div class="empty">No treats yet.</div>');
     return;
   }
-  box.innerHTML = treats.map(t => `
+  setHtml(box, treats.map(t => `
     <div class="item treat ${t.status === 'paid' ? 'paid' : ''}">
       <div class="item-head">
         <strong>${esc(t.fromName || 'Someone')} → ${esc(t.toName || 'Someone')}</strong>
@@ -259,7 +272,7 @@ function renderTreats(s, room) {
         <button class="link" data-action="toggle" data-id="${esc(t.id)}" data-status="${t.status === 'paid' ? 'owed' : 'paid'}">${t.status === 'paid' ? 'Undo' : 'Paid'}</button>
         <button class="link danger" data-action="delete" data-id="${esc(t.id)}">Delete</button>
       </div>
-    </div>`).join('');
+    </div>`).join(''));
 }
 
 function renderSettings(s) {
