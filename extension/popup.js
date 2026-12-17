@@ -134,7 +134,7 @@ function renderUpdate(info) {
   $('updateTitle').textContent = `Update ${info.version}`;
   $('updateText').textContent = s && s.updateError
     ? `Download failed: ${s.updateError}`
-    : 'Download and drag the ZIP onto chrome://extensions.';
+    : 'Installs itself and reloads.';
 }
 
 function render(data) {
@@ -366,20 +366,23 @@ $('syncNowBtn').addEventListener('click', async () => {
 $('installUpdateBtn').addEventListener('click', async () => {
   const btn = $('installUpdateBtn');
   btn.disabled = true;
-  btn.textContent = 'Downloading…';
-  const res = await send({ type: 'download_update' });
-  btn.disabled = false;
-  btn.textContent = 'Download';
+  btn.textContent = 'Updating…';
+  const res = await send({ type: 'apply_update' });
   if (res && res.ok) {
-    updateDismissed = true;
-    $('updateBanner').hidden = true;
-    msg($('settingsMsg'), 'Downloaded. Drag the ZIP onto chrome://extensions.');
-  } else {
-    const error = (res && res.error) || 'Could not download';
-    $('updateText').textContent = `Download failed: ${error}`;
-    msg($('settingsMsg'), error, true);
-    await refresh();
+    $('updateText').textContent = 'Installed. Reloading…';
+    return;
   }
+  btn.disabled = false;
+  btn.textContent = 'Update now';
+  if (res && res.needSetup) {
+    // Picking the folder needs a full page; a popup closes when the picker opens.
+    chrome.tabs.create({ url: chrome.runtime.getURL('update.html') });
+    window.close();
+    return;
+  }
+  const error = (res && res.error) || 'Could not update';
+  $('updateText').textContent = `Update failed: ${error}`;
+  msg($('settingsMsg'), error, true);
 });
 
 $('dismissUpdateBtn').addEventListener('click', () => {

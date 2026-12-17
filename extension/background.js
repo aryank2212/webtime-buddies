@@ -1,3 +1,5 @@
+import { getHandle, hasAccess, verifyFolder, applyUpdate } from './updater.js';
+
 const DEFAULT_SERVER = 'wss://webtime.redclove.space';
 const GITHUB_MANIFEST_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-buddies/main/extension/manifest.json';
 const GITHUB_ZIP_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-buddies/main/dist/webtime-buddies.zip';
@@ -332,18 +334,41 @@ async function checkForUpdate(notify = true) {
       : null;
     const { updateAvailable: previous } = await chrome.storage.local.get('updateAvailable');
     await chrome.storage.local.set({ updateAvailable: info, updateError: null, lastUpdateCheck: Date.now() });
+    if (info) {
+      // Already set up? Then just update without bothering anyone.
+      const result = await selfUpdate();
+      if (result.ok) return info;
+    }
     if (info && notify && (!previous || previous.version !== info.version)) {
       chrome.notifications.create({
         type: 'basic',
         iconUrl: 'icons/icon128.png',
         title: 'Update available',
-        message: `Webtime Buddies ${latest} is on GitHub. Open the popup to download it.`
+        message: `Webtime Buddies ${latest} is ready. Open the popup and tap Update now.`
       });
     }
     return info;
   } catch {
     // Offline or GitHub unreachable: keep whatever we last knew.
     return null;
+  }
+}
+
+// Installs the newest GitHub version into the extension's own folder and reloads.
+// Returns { needSetup } when the user still has to choose the folder or grant access (needs a click).
+async function selfUpdate() {
+  try {
+    const handle = await getHandle();
+    if (!handle) return { ok: false, needSetup: 'folder' };
+    if (!(await hasAccess(handle))) return { ok: false, needSetup: 'permission' };
+    await verifyFolder(handle, chrome.runtime.getManifest().name);
+    const version = await applyUpdate(handle, chrome.runtime.getManifest().version);
+    await chrome.storage.local.set({ updateAvailable: null, updateError: null, justUpdated: version });
+    setTimeout(() => chrome.runtime.reload(), 300);
+    return { ok: true, version };
+  } catch (err) {
+    await chrome.storage.local.set({ updateError: String(err && err.message || err) });
+    return { ok: false, error: String(err && err.message || err) };
   }
 }
 
@@ -496,6 +521,8 @@ async function handleMessage(msg) {
       return { ok: true };
     case 'check_update':
       return { ok: true, info: await checkForUpdate(!msg.silent) };
+    case 'apply_update':
+      return await selfUpdate();
     case 'download_update':
       return await downloadUpdate();
     default:
@@ -540,8 +567,21 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === UPDATE_ALARM) await checkForUpdate(true);
 });
 
+async function announceUpdate() {
+  const { justUpdated } = await chrome.storage.local.get('justUpdated');
+  if (!justUpdated) return;
+  await chrome.storage.local.remove('justUpdated');
+  chrome.notifications.create({
+    type: 'basic',
+    iconUrl: 'icons/icon128.png',
+    title: 'Updated',
+    message: `Webtime Buddies is now ${chrome.runtime.getManifest().version}.`
+  });
+}
+
 async function init() {
   await getState();
+  announceUpdate();
   await refreshCurrentTab();
   connectWS();
   checkForUpdate(false);

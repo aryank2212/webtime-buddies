@@ -51,3 +51,7 @@ The extension checks `extension/manifest.json` on the `main` branch of this repo
 - Buddies see that you are studying, your counted time and, if **Show my live site** is on, the website name only. Never the full URL, the page title, or anything from a private window.
 - Room codes are the only thing keeping strangers out. Use the Generate button for a long random code and do not share it publicly. The server no longer lists room codes anywhere.
 - The extension no longer asks for access to all sites.
+
+## Self-updating
+
+After a one-time setup the extension updates itself. When a newer version is on GitHub, tap **Update now** in the popup (or it happens automatically once set up). The first time, a page asks you to pick the folder you loaded the extension from and to allow editing. The extension then downloads the new files from GitHub straight into that folder and reloads itself. If you skip the setup, the ZIP download still works.
