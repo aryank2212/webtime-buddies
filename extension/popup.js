@@ -107,6 +107,7 @@ function render(data) {
 
   renderUpdate(s.updateAvailable);
   renderBuddies(s, room);
+  renderMessageTargets(s, room);
   renderStreaks(s, room);
   renderTreats(s, room);
   renderSettings(s);
@@ -150,6 +151,16 @@ function renderBuddies(s, room) {
         </div>
       </div>`;
   }).join('');
+}
+
+function renderMessageTargets(s, room) {
+  const sel = $('messageTo');
+  const prev = sel.value;
+  const others = ((room && room.members) || []).filter(m => m.id !== s.userId);
+  sel.innerHTML = ['<option value="all">Everyone</option>']
+    .concat(others.map(m => `<option value="${esc(m.id)}">${esc(m.name || 'Anonymous')}</option>`))
+    .join('');
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
 }
 
 function renderStreaks(s, room) {
@@ -288,6 +299,18 @@ $('installUpdateBtn').addEventListener('click', async () => {
 $('dismissUpdateBtn').addEventListener('click', () => {
   updateDismissed = true;
   renderUpdate(status && status.state.updateAvailable);
+});
+
+$('messageForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = $('messageText').value.trim();
+  if (!text) {
+    msg($('messageMsg'), 'Type a message first.', true);
+    return;
+  }
+  const res = await send({ type: 'send_message', to: $('messageTo').value, text });
+  if (res && res.ok) $('messageText').value = '';
+  msg($('messageMsg'), res && res.ok ? 'Sent.' : (res && res.error) || 'Could not send.', !(res && res.ok));
 });
 
 $('treatForm').addEventListener('submit', async e => {

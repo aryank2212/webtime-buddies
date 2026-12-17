@@ -341,6 +341,19 @@ wss.on('connection', ws => {
       return;
     }
 
+    if (msg.type === 'message') {
+      const to = String(msg.to || 'all').slice(0, 60);
+      const text = String(msg.text || '').trim().slice(0, 300);
+      if (!text) return;
+      const payload = JSON.stringify({ type: 'message', from: member.id, fromName: member.name, to, text, at: Date.now() });
+      for (const client of wss.clients) {
+        if (client.readyState !== 1 || client === ws || client._roomCode !== ws._roomCode) continue;
+        if (to !== 'all' && client._userId !== to) continue;
+        client.send(payload);
+      }
+      return;
+    }
+
     if (msg.type === 'add_treat') {
       const fromId = String(msg.from || member.id).slice(0, 60);
       const toId = String(msg.to || '').slice(0, 60);

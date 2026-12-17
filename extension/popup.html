@@ -54,6 +54,14 @@
 
     <main>
       <section class="panel active" id="tab-buddies">
+        <form id="messageForm" class="form compose">
+          <div class="row">
+            <label><span>To</span><select id="messageTo"></select></label>
+          </div>
+          <label><span>Message</span><textarea id="messageText" rows="2" maxlength="300" placeholder="Say something…"></textarea></label>
+          <button class="btn primary" type="submit">Send message</button>
+          <p class="msg" id="messageMsg"></p>
+        </form>
         <div id="buddiesList" class="list"></div>
       </section>
 

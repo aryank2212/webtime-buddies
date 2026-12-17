@@ -1,5 +1,6 @@
 const DEFAULT_SERVER = 'wss://webtime.redclove.space';
-const UPDATE_URL = 'https://webtime.redclove.space/api/extension/update';
+const GITHUB_MANIFEST_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-buddies/main/extension/manifest.json';
+const GITHUB_ZIP_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-buddies/main/dist/webtime-buddies.zip';
 const REPORT_ALARM = 'wtb-report';
 const UPDATE_ALARM = 'wtb-update';
 const IDLE_THRESHOLD_SEC = 60;
@@ -165,6 +166,7 @@ async function connectWS() {
         }
       }
     }
+    if (msg.type === 'message') await showIncomingMessage(msg);
     if (msg.type === 'error') await chrome.storage.local.set({ lastError: msg.message });
   };
 
@@ -232,6 +234,36 @@ async function sendActivity(force = false) {
   } catch {}
 }
 
+function isNewerThanInstalled(info) {
+  return !!info && compareVersions(info.version, chrome.runtime.getManifest().version) > 0;
+}
+
+async function showIncomingMessage(msg) {
+  const from = String(msg.fromName || 'A buddy').slice(0, 40);
+  const text = String(msg.text || '').slice(0, 300);
+  await chrome.storage.local.set({ incomingMessage: { from, text, at: Date.now() } });
+  chrome.notifications.create({
+    type: 'basic',
+    iconUrl: 'icons/icon128.png',
+    title: `Message from ${from}`,
+    message: text,
+    requireInteraction: true
+  });
+  playMessageSound().catch(() => {});
+  chrome.windows.create({ url: 'message.html', type: 'popup', width: 360, height: 220, focused: true }).catch(() => {});
+}
+
+async function playMessageSound() {
+  if (!(await chrome.offscreen.hasDocument())) {
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['AUDIO_PLAYBACK'],
+      justification: 'Play a sound when a buddy sends a message'
+    });
+  }
+  await chrome.runtime.sendMessage({ type: 'play-sound', src: 'sounds/message.wav' });
+}
+
 function compareVersions(a, b) {
   const parse = v => String(v || '0').split(/[.-]/).map(n => parseInt(n, 10) || 0);
   const left = parse(a);
@@ -245,27 +277,26 @@ function compareVersions(a, b) {
 
 async function checkForUpdate(notify = true) {
   try {
-    const currentVersion = chrome.runtime.getManifest().version;
-    const res = await fetch(`${UPDATE_URL}?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const info = await res.json();
-    const available = compareVersions(info.version, currentVersion) > 0;
-    await chrome.storage.local.set({
-      updateAvailable: available ? info : null,
-      updateError: null,
-      lastUpdateCheck: Date.now()
-    });
-    if (available && notify) {
+    const res = await fetch(`${GITHUB_MANIFEST_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+    const latest = (await res.json()).version;
+    const available = compareVersions(latest, chrome.runtime.getManifest().version) > 0;
+    const info = available
+      ? { version: latest, url: GITHUB_ZIP_URL, filename: `webtime-buddies-${latest}.zip` }
+      : null;
+    const { updateAvailable: previous } = await chrome.storage.local.get('updateAvailable');
+    await chrome.storage.local.set({ updateAvailable: info, updateError: null, lastUpdateCheck: Date.now() });
+    if (info && notify && (!previous || previous.version !== info.version)) {
       chrome.notifications.create({
         type: 'basic',
         iconUrl: 'icons/icon128.png',
         title: 'Update available',
-        message: `Webtime Buddies ${info.version} is ready. Open the popup to install it.`
+        message: `Webtime Buddies ${latest} is on GitHub. Open the popup to download it.`
       });
     }
     return info;
   } catch {
-    await chrome.storage.local.set({ updateAvailable: null, updateError: null });
+    // Offline or GitHub unreachable: keep whatever we last knew.
     return null;
   }
 }
@@ -338,7 +369,7 @@ async function handleMessage(msg) {
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
           lastError: state.lastError || null,
-          updateAvailable: state.updateAvailable || null,
+          updateAvailable: isNewerThanInstalled(state.updateAvailable) ? state.updateAvailable : null,
           updateError: state.updateError || null,
           current,
           wsReady
@@ -389,6 +420,12 @@ async function handleMessage(msg) {
     case 'delete_treat':
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'delete_treat', treatId: msg.treatId }));
+        return { ok: true };
+      }
+      return { ok: false, error: 'Not connected' };
+    case 'send_message':
+      if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'message', to: msg.to, text: String(msg.text || '').slice(0, 300) }));
         return { ok: true };
       }
       return { ok: false, error: 'Not connected' };

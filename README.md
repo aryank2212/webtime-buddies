@@ -36,3 +36,11 @@ Endpoints:
 - `/api/extension/latest.zip` — current extension package
 
 Set `PORT`, `HOST`, or `PUBLIC_URL` via environment variables if needed.
+
+## Messages
+
+Open the **Buddies** tab, pick a buddy (or Everyone), type a message and send. It pops up in a small window on their screen with a notification and a sound (`extension/sounds/message.wav`; replace this file to change the sound). Messages are relayed live by the server and are not stored. The hosted server must be running the version of `server/server.js` that handles `message`.
+
+## Updates
+
+The extension checks `extension/manifest.json` on the `main` branch of this repo every 6 hours and on popup open. The update banner only appears when the version on GitHub is newer than the installed one. A GitHub Action rebuilds `dist/webtime-buddies.zip` whenever `extension/**` changes on `main`; the banner's Download button fetches that ZIP. To ship an update: bump `version` in `extension/manifest.json`, push to `main`, then drag the downloaded ZIP onto `chrome://extensions`.

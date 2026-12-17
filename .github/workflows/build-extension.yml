@@ -1,0 +1,27 @@
+name: Build extension zip
+
+on:
+  push:
+    branches: [main]
+    paths: ['extension/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build update zip
+        run: |
+          mkdir -p dist
+          (cd extension && zip -q -r ../dist/webtime-buddies.zip . -x '*.DS_Store')
+      - name: Commit zip
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/webtime-buddies.zip
+          git diff --cached --quiet || git commit -m "Rebuild extension zip [skip ci]"
+          git push
