@@ -92,12 +92,15 @@ async function refreshCurrentTab() {
   } catch {}
 }
 
-async function isUserActive() {
-  try {
-    const win = await chrome.windows.getLastFocused();
-    if (!win || !win.focused) return false;
-  } catch {
-    return false;
+async function isUserActive(popupOpen = false) {
+  // While our popup is open the user is clearly in the browser, but Chrome reports the window as unfocused.
+  if (!popupOpen) {
+    try {
+      const win = await chrome.windows.getLastFocused();
+      if (!win || !win.focused) return false;
+    } catch {
+      return false;
+    }
   }
   const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
   return idleState === 'active';
@@ -105,13 +108,13 @@ async function isUserActive() {
 
 // Time only counts while a study session is running, the browser is focused and the user isn't idle.
 // Serialized so the alarm and the popup can't count the same interval twice.
-function tick() {
-  const run = tickLock.then(tickNow);
+function tick(popupOpen = false) {
+  const run = tickLock.then(() => tickNow(popupOpen));
   tickLock = run.catch(() => {});
   return run;
 }
 
-async function tickNow() {
+async function tickNow(popupOpen) {
   const state = await getState();
   const now = Date.now();
   const elapsed = Math.min(Math.max(now - (state.tickAt || now), 0), MAX_TICK_MS);
@@ -119,7 +122,7 @@ async function tickNow() {
   let counting = false;
   if (state.studying) {
     await refreshCurrentTab();
-    counting = await isUserActive();
+    counting = await isUserActive(popupOpen);
     if (counting && elapsed > 0) {
       const totals = state.localTotals || {};
       addToTotals(totals, current.domain, elapsed);
@@ -397,7 +400,7 @@ async function downloadUpdate() {
 async function handleMessage(msg) {
   switch (msg.type) {
     case 'get_status': {
-      const counting = await tick();
+      const counting = await tick(true);
       const state = await getState();
       await refreshCurrentTab();
       if (state.roomCode && (!ws || ws.readyState !== WebSocket.OPEN)) connectWS();

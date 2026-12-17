@@ -44,6 +44,18 @@ function fmtDate(ts) {
     ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
+// Smoothly rolls a number/duration text instead of snapping.
+function bump(el, text) {
+  if (el.textContent === text) return;
+  const first = el.textContent === '' || el.dataset.ready !== '1';
+  el.textContent = text;
+  el.dataset.ready = '1';
+  if (first) return;
+  el.classList.remove('bump');
+  void el.offsetWidth;
+  el.classList.add('bump');
+}
+
 function esc(str) {
   return String(str || '').replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -78,9 +90,27 @@ function send(message) {
   return chrome.runtime.sendMessage(message);
 }
 
+let tabIndex = 0;
+function moveIndicator() {
+  const active = document.querySelector('.tab.active');
+  const ind = $('dockIndicator');
+  if (!active || !ind) return;
+  ind.style.width = `${active.offsetWidth}px`;
+  ind.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
 function switchTab(name) {
+  const idx = tabs.findIndex(t => t.dataset.tab === name);
+  const dir = idx >= tabIndex ? 1 : -1;
+  tabIndex = idx;
+  document.documentElement.style.setProperty('--dir', dir);
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  panels.forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
+  panels.forEach(p => {
+    const on = p.id === `tab-${name}`;
+    p.classList.remove('active');
+    if (on) { void p.offsetWidth; p.classList.add('active'); }
+  });
+  moveIndicator();
 }
 
 tabs.forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
@@ -119,13 +149,13 @@ function render(data) {
   $('statusText').title = s.lastError || '';
   $('statusText').className = 'status ' + (connected ? 'online' : (s.roomCode ? 'pending' : ''));
   $('meName').textContent = s.name || 'Me';
-  $('myTimeToday').textContent = fmtDuration(me && !s.studying ? Math.max(me.todayMs || 0, localToday(s)) : localToday(s));
   const hero = $('hero');
   hero.classList.toggle('studying', !!s.studying);
   hero.classList.toggle('idle', !!s.studying && !s.counting);
   $('heroLabel').textContent = s.studying ? (s.counting ? 'Studying' : 'Paused — away or in another app') : 'Ready to focus?';
   $('studyBtn').textContent = s.studying ? 'Stop studying' : 'Start studying';
-  $('timer').textContent = fmtClock(sessionNow());
+  $('timer').textContent = fmtClock(localToday(s));
+  $('sessionTime').textContent = s.studying ? fmtDuration(sessionNow()) : '—';
   const site = s.current && s.current.domain;
   $('currentSite').textContent = !s.studying
     ? 'Nothing is tracked or shared right now.'
@@ -135,9 +165,9 @@ function render(data) {
   $('shareHint').textContent = s.shareActivity === false
     ? 'Buddies only see that you are studying.'
     : 'Only the website name, never the page or title.';
-  $('myStreak').textContent = me ? (me.streak || 0) : 0;
-  $('myStars').textContent = me ? (me.stars || 0) : 0;
-  $('roomCount').textContent = room ? room.members.length : 0;
+  bump($('myStreak'), String(me ? (me.streak || 0) : 0));
+  bump($('myStars'), String(me ? (me.stars || 0) : 0));
+  bump($('roomCount'), String(room ? room.members.length : 0));
   $('footSync').textContent = s.lastSyncAt ? `Synced ${fmtAgo(s.lastSyncAt)}` : 'Not synced';
   $('footBrowser').textContent = browserLabel();
 
@@ -410,6 +440,50 @@ $('treatList').addEventListener('click', async e => {
 setInterval(refresh, 3000);
 setInterval(() => {
   if (!status || !status.state.studying) return;
-  $('timer').textContent = fmtClock(sessionNow());
-  $('myTimeToday').textContent = fmtDuration(localToday(status.state));
+  $('timer').textContent = fmtClock(localToday(status.state));
+  $('sessionTime').textContent = fmtDuration(sessionNow());
 }, 1000);
+
+// Press ripple on anything tappable
+document.addEventListener('pointerdown', e => {
+  const host = e.target.closest('.btn, .cta, .tab, .privacy');
+  if (!host || host.disabled) return;
+  const r = host.getBoundingClientRect();
+  const size = Math.max(r.width, r.height) * 1.6;
+  const dot = document.createElement('span');
+  dot.className = 'ripple';
+  dot.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
+  host.appendChild(dot);
+  dot.addEventListener('animationend', () => dot.remove());
+});
+
+// Light that follows the cursor across glass
+document.addEventListener('pointermove', e => {
+  const el = e.target.closest('.glass, .item');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  el.style.setProperty('--my', `${e.clientY - r.top}px`);
+});
+
+// Start/stop: ring pulse from the button + label swap
+$('studyBtn').addEventListener('click', () => {
+  const hero = $('hero');
+  hero.classList.remove('flash');
+  void hero.offsetWidth;
+  hero.classList.add('flash');
+});
+
+// Send button: morph to a check
+$('messageForm').addEventListener('submit', () => {
+  const btn = $('messageForm').querySelector('button[type="submit"]');
+  setTimeout(() => {
+    if ($('messageText').value) return; // not sent
+    btn.classList.add('sent');
+    btn.dataset.label = btn.dataset.label || btn.textContent;
+    btn.textContent = 'Sent ✓';
+    setTimeout(() => { btn.classList.remove('sent'); btn.textContent = btn.dataset.label; }, 1600);
+  }, 250);
+});
+
+requestAnimationFrame(() => requestAnimationFrame(moveIndicator));
