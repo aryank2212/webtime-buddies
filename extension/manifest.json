@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Webtime Buddies",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Track focus time together with friends.",
   "permissions": [
     "tabs",

@@ -5,36 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Buddy message</title>
   <style>
-    :root { color-scheme: light dark; --bg: #ffffff; --fg: #1c1c1e; --muted: #6b6b70; --accent: #6c5ce7; }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #1c1c1e; --fg: #f2f2f7; --muted: #a1a1a6; }
+    :root {
+      color-scheme: dark;
+      --bg: #0e1016; --panel: #151823; --line: #262b3d; --text: #eceef6; --muted: #8d94ab;
+      --grad: linear-gradient(135deg, #8b7cf6 0%, #6ea8fe 100%);
     }
+    * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
     body {
-      background: var(--bg);
-      color: var(--fg);
-      font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
-      padding: 16px;
-      box-sizing: border-box;
+      background: radial-gradient(120% 80% at 50% -20%, rgba(139, 124, 246, 0.22), transparent 60%), var(--bg);
+      color: var(--text);
+      font: 14px/1.5 "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      padding: 18px;
       display: flex;
       flex-direction: column;
+      gap: 10px;
+      animation: pop 0.22s ease;
     }
-    .from { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-    .text { font-size: 16px; margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; flex: 1; overflow: auto; }
-    button {
-      align-self: flex-end;
-      border: 0;
-      border-radius: 8px;
-      padding: 8px 14px;
-      background: var(--accent);
-      color: #fff;
-      font: inherit;
-      cursor: pointer;
-    }
+    @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+    .head { display: flex; align-items: center; gap: 10px; }
+    .mark { width: 28px; height: 28px; border-radius: 9px; background: var(--grad); box-shadow: 0 2px 10px rgba(139, 124, 246, 0.45); flex: 0 0 28px; }
+    .from { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+    .text { flex: 1; margin: 0; padding: 12px 14px; font-size: 16px; font-weight: 500; white-space: pre-wrap; word-break: break-word; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    button { align-self: flex-end; border: 0; border-radius: 10px; padding: 9px 18px; background: var(--grad); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(139, 124, 246, 0.35); }
+    button:hover { filter: brightness(1.08); }
   </style>
 </head>
 <body>
-  <div class="from" id="from">Message</div>
+  <div class="head"><span class="mark"></span><div class="from" id="from">Message</div></div>
   <p class="text" id="text"></p>
   <button type="button" id="close">Got it</button>
   <script src="message.js"></script>
