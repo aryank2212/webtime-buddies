@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Webtime Buddies</title>
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+  <div class="glow"></div>
+  <header class="nav">
+    <a class="brand" href="/"><span class="mark"></span>Webtime Buddies</a>
+    <span class="status" id="serverStatus"><span class="dot"></span>Checking server</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Hosted sync server</p>
+      <h1>Focus together.<br /><em>Keep score.</em></h1>
+      <p class="lead">Track active web time with a friend, see live activity, build streaks, and settle bets. No backend setup needed.</p>
+      <div class="actions">
+        <a class="btn primary" href="/api/extension/latest.zip">Download extension</a>
+        <a class="btn" href="#setup">Setup</a>
+      </div>
+      <p class="hint">Manifest V3 · Chrome / Edge / Brave / Opera / Vivaldi</p>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <span class="num">01</span>
+        <h2>Live buddies</h2>
+        <p>See the site and time your room is on right now.</p>
+      </div>
+      <div class="card">
+        <span class="num">02</span>
+        <h2>Streaks</h2>
+        <p>Win the day with more focus time. Fifteen wins earns a star.</p>
+      </div>
+      <div class="card">
+        <span class="num">03</span>
+        <h2>Treat ledger</h2>
+        <p>Log what is owed, mark it paid, and keep the bet honest.</p>
+      </div>
+    </section>
+
+    <section class="setup" id="setup">
+      <div class="setup-head">
+        <div>
+          <p class="eyebrow">Setup</p>
+          <h2>Three steps</h2>
+        </div>
+        <button class="btn small" id="copyUrl">Copy server URL</button>
+      </div>
+      <ol>
+        <li><strong>Download</strong><span>Get the extension ZIP and drag it onto <code>chrome://extensions</code> with Developer mode on.</span></li>
+        <li><strong>Join a room</strong><span>Open the popup, set your name and room code. The hosted server URL is pre-filled.</span></li>
+        <li><strong>Share the code</strong><span>Your friend uses the same room code. You will see each other instantly.</span></li>
+      </ol>
+      <div class="endpoint">
+        <span>Sync endpoint</span>
+        <code id="serverUrl">wss://webtime.redclove.space</code>
+      </div>
+    </section>
+
+    <section class="stats">
+      <div><strong id="roomCount">0</strong><span>rooms</span></div>
+      <div><strong id="onlineCount">0</strong><span>online now</span></div>
+      <div><strong id="version">—</strong><span>extension</span></div>
+    </section>
+  </main>
+
+  <footer>Webtime Buddies · Hosted sync server · <a href="/health">Health</a></footer>
+  <script src="/site.js"></script>
+</body>
+</html>

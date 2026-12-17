@@ -1,10 +1,9 @@
-// Webtime Buddies - background service worker (MV3)
-// Tracks active tab time, detects browser, syncs with room server via WebSocket.
-
-const DEFAULT_SERVER = 'ws://localhost:8787';
+const DEFAULT_SERVER = 'wss://webtime.redclove.space';
+const CONFIG_URL = 'https://webtime.redclove.space/api/config';
+const UPDATE_URL = 'https://webtime.redclove.space/api/extension/update';
 const REPORT_ALARM = 'wtb-report';
-const REPORT_INTERVAL_MIN = 1; // 1 minute (Chrome enforces min 1 min for alarms); we also report on tab/focus events
-const IDLE_THRESHOLD_SEC = 60; // consider idle after 60s
+const UPDATE_ALARM = 'wtb-update';
+const IDLE_THRESHOLD_SEC = 60;
 
 let ws = null;
 let wsReady = false;
@@ -23,7 +22,6 @@ let pendingMs = 0;
 let pendingDomain = '';
 
 function detectBrowser() {
-  // Works in extension context via userAgent/brands
   const ua = navigator.userAgent || '';
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
   const brandStr = brands.map(b => b.brand).join(' ');
@@ -34,7 +32,7 @@ function detectBrowser() {
   if (brandStr.includes('Google Chrome') || ua.includes('Chrome/')) return 'Chrome';
   if (ua.includes('Firefox/')) return 'Firefox';
   if (ua.includes('Safari/') && !ua.includes('Chrome/')) return 'Safari';
-  return 'Unknown';
+  return 'Browser';
 }
 
 function domainFromUrl(url) {
@@ -50,7 +48,8 @@ function domainFromUrl(url) {
 
 async function getState() {
   const data = await chrome.storage.local.get([
-    'userId', 'name', 'roomCode', 'serverUrl', 'trackingEnabled', 'localTotals', 'starsSeen'
+    'userId', 'name', 'roomCode', 'serverUrl', 'trackingEnabled', 'localTotals',
+    'starsSeen', 'updateAvailable', 'lastUpdateCheck'
   ]);
   if (!data.userId) {
     data.userId = crypto.randomUUID();
@@ -66,10 +65,7 @@ async function getState() {
 
 function todayKey(ts = Date.now()) {
   const d = new Date(ts);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 async function addLocalTime(domain, ms) {
@@ -79,15 +75,9 @@ async function addLocalTime(domain, ms) {
   const totals = state.localTotals || {};
   totals[date] = totals[date] || { totalMs: 0, domains: {} };
   totals[date].totalMs += ms;
-  if (domain) {
-    totals[date].domains[domain] = (totals[date].domains[domain] || 0) + ms;
-  }
-  // keep only last 30 days
+  if (domain) totals[date].domains[domain] = (totals[date].domains[domain] || 0) + ms;
   const keys = Object.keys(totals).sort();
-  while (keys.length > 30) {
-    const k = keys.shift();
-    delete totals[k];
-  }
+  while (keys.length > 30) delete totals[keys.shift()];
   await chrome.storage.local.set({ localTotals: totals });
 }
 
@@ -95,16 +85,12 @@ async function refreshCurrentTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return;
-    const url = tab.url || '';
-    current.url = url;
+    current.url = tab.url || '';
     current.title = tab.title || '';
-    current.domain = domainFromUrl(url);
+    current.domain = domainFromUrl(current.url);
     current.incognito = !!tab.incognito;
     current.browser = detectBrowser();
-    // if domain changed, reset the since marker
-  } catch (e) {
-    // ignore
-  }
+  } catch {}
 }
 
 async function tick() {
@@ -112,15 +98,11 @@ async function tick() {
   const now = Date.now();
   const elapsed = now - lastTick;
   lastTick = now;
-
   if (!state.trackingEnabled) return;
 
-  // Only count time if window is focused and user is active
   const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
   const isActive = current.windowFocused && idleState === 'active';
-
   await refreshCurrentTab();
-
   if (isActive && current.domain) {
     pendingMs += elapsed;
     pendingDomain = current.domain;
@@ -134,12 +116,10 @@ async function connectWS() {
     disconnectWS();
     return;
   }
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   try {
     ws = new WebSocket(state.serverUrl);
-  } catch (e) {
+  } catch {
     scheduleReconnect();
     return;
   }
@@ -147,45 +127,37 @@ async function connectWS() {
   ws.onopen = async () => {
     wsReady = true;
     const s = await getState();
-    ws.send(JSON.stringify({
-      type: 'join',
-      roomCode: s.roomCode,
-      userId: s.userId,
-      name: s.name || 'Me'
-    }));
-    // send an immediate activity snapshot
+    ws.send(JSON.stringify({ type: 'join', roomCode: s.roomCode, userId: s.userId, name: s.name || 'Me' }));
     sendActivity(true).catch(() => {});
   };
 
-  ws.onmessage = async (event) => {
+  ws.onmessage = async event => {
     let msg;
-    try { msg = JSON.parse(event.data); } catch { return; }
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
     if (msg.type === 'room_state') {
       await chrome.storage.local.set({ lastRoomState: msg.room, lastSyncAt: Date.now() });
-      // star notification detection
       const s = await getState();
-      const myId = s.userId;
-      const me = (msg.room.members || []).find(m => m.id === myId);
+      const me = (msg.room.members || []).find(m => m.id === s.userId);
       if (me) {
         const seen = s.starsSeen || 0;
         if ((me.stars || 0) > seen) {
           await chrome.storage.local.set({ starsSeen: me.stars || 0 });
-          if (seen > 0) { // don't notify on first load
+          if (seen > 0) {
             chrome.notifications.create({
               type: 'basic',
               iconUrl: 'icons/icon128.png',
-              title: 'Webtime Buddies: Star earned!',
-              message: `You earned a star for winning the streak 15 days in a row. Total stars: ${me.stars}`
+              title: 'Star earned',
+              message: `You now have ${me.stars} star(s).`
             });
-          } else {
-            await chrome.storage.local.set({ starsSeen: me.stars || 0 });
           }
         }
       }
     }
-    if (msg.type === 'error') {
-      await chrome.storage.local.set({ lastError: msg.message });
-    }
+    if (msg.type === 'error') await chrome.storage.local.set({ lastError: msg.message });
   };
 
   ws.onclose = () => {
@@ -199,9 +171,14 @@ async function connectWS() {
 }
 
 function disconnectWS() {
-  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   if (ws) {
-    try { ws.close(); } catch {}
+    try {
+      ws.close();
+    } catch {}
     ws = null;
   }
   wsReady = false;
@@ -224,29 +201,84 @@ async function sendActivity(force = false) {
     if (!force) return;
   }
   if (!wsReady || !ws || ws.readyState !== WebSocket.OPEN) return;
-
   const deltaMs = pendingMs;
   const domain = pendingDomain || current.domain;
   if (deltaMs <= 0 && !force) return;
-
-  const payload = {
-    type: 'activity',
-    date: todayKey(),
-    deltaMs: deltaMs,
-    current: {
-      url: current.url,
-      title: current.title,
-      domain: domain,
-      browser: current.browser,
-      incognito: current.incognito,
-      since: current.since
-    }
-  };
   try {
-    ws.send(JSON.stringify(payload));
+    ws.send(JSON.stringify({
+      type: 'activity',
+      date: todayKey(),
+      deltaMs,
+      current: {
+        url: current.url,
+        title: current.title,
+        domain,
+        browser: current.browser,
+        incognito: current.incognito,
+        since: current.since
+      }
+    }));
     pendingMs = 0;
-  } catch (e) {
-    // keep pendingMs to retry
+  } catch {}
+}
+
+function compareVersions(a, b) {
+  const parse = v => String(v || '0').split(/[.-]/).map(n => parseInt(n, 10) || 0);
+  const left = parse(a);
+  const right = parse(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const d = (left[i] || 0) - (right[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+async function checkForUpdate(notify = true) {
+  try {
+    const currentVersion = chrome.runtime.getManifest().version;
+    const res = await fetch(`${UPDATE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const info = await res.json();
+    const available = compareVersions(info.version, currentVersion) > 0;
+    await chrome.storage.local.set({
+      updateAvailable: available ? info : null,
+      lastUpdateCheck: Date.now()
+    });
+    if (available && notify) {
+      chrome.notifications.create({
+        type: 'basic',
+        iconUrl: 'icons/icon128.png',
+        title: 'Update available',
+        message: `Webtime Buddies ${info.version} is ready. Open the popup to install it.`
+      });
+    }
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+async function downloadUpdate() {
+  const state = await getState();
+  const info = state.updateAvailable;
+  if (!info || !info.url) return { ok: false, error: 'No update available' };
+  try {
+    const downloadId = await chrome.downloads.download({
+      url: `${info.url}?t=${Date.now()}`,
+      filename: info.filename || 'webtime-buddies-update.zip',
+      conflictAction: 'uniquify',
+      saveAs: false
+    });
+    await chrome.storage.local.set({ updateDownloadId: downloadId });
+    chrome.notifications.create({
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: 'Update downloaded',
+      message: 'Open chrome://extensions and drag the downloaded ZIP there to install.'
+    });
+    return { ok: true, downloadId };
+  } catch (err) {
+    return { ok: false, error: String(err) };
   }
 }
 
@@ -266,6 +298,7 @@ async function handleMessage(msg) {
           localTotals: state.localTotals,
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
+          updateAvailable: state.updateAvailable || null,
           current,
           wsReady
         }
@@ -278,50 +311,61 @@ async function handleMessage(msg) {
       if (typeof msg.serverUrl === 'string') patch.serverUrl = msg.serverUrl.trim() || DEFAULT_SERVER;
       if (typeof msg.trackingEnabled === 'boolean') patch.trackingEnabled = msg.trackingEnabled;
       await chrome.storage.local.set(patch);
-      // reconnect with new settings
       disconnectWS();
       await connectWS();
-      // push name update
       const s = await getState();
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'set_name', name: s.name }));
       }
       return { ok: true };
     }
-    case 'connect': {
+    case 'use_default_server': {
+      await chrome.storage.local.set({ serverUrl: DEFAULT_SERVER });
+      disconnectWS();
+      await connectWS();
+      return { ok: true, serverUrl: DEFAULT_SERVER };
+    }
+    case 'connect':
       await connectWS();
       return { ok: true };
-    }
-    case 'disconnect': {
+    case 'disconnect':
       disconnectWS();
       return { ok: true };
-    }
-    case 'add_treat': {
+    case 'add_treat':
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'add_treat', from: msg.from, fromName: msg.fromName, to: msg.to, toName: msg.toName, amount: msg.amount, currency: msg.currency, note: msg.note }));
+        ws.send(JSON.stringify({
+          type: 'add_treat',
+          from: msg.from,
+          fromName: msg.fromName,
+          to: msg.to,
+          toName: msg.toName,
+          amount: msg.amount,
+          currency: msg.currency,
+          note: msg.note
+        }));
         return { ok: true };
       }
-      return { ok: false, error: 'Not connected to room server' };
-    }
-    case 'update_treat': {
+      return { ok: false, error: 'Not connected' };
+    case 'update_treat':
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'update_treat', treatId: msg.treatId, status: msg.status, note: msg.note }));
         return { ok: true };
       }
       return { ok: false, error: 'Not connected' };
-    }
-    case 'delete_treat': {
+    case 'delete_treat':
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'delete_treat', treatId: msg.treatId }));
         return { ok: true };
       }
       return { ok: false, error: 'Not connected' };
-    }
-    case 'sync_now': {
+    case 'sync_now':
       await tick();
       await sendActivity(true);
       return { ok: true };
-    }
+    case 'check_update':
+      return { ok: true, info: await checkForUpdate(true) };
+    case 'download_update':
+      return await downloadUpdate();
     default:
       return { ok: false, error: 'Unknown message' };
   }
@@ -329,18 +373,14 @@ async function handleMessage(msg) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   handleMessage(msg).then(sendResponse).catch(err => sendResponse({ ok: false, error: String(err) }));
-  return true; // async
+  return true;
 });
 
-// Track window focus
-chrome.windows.onFocusChanged.addListener((windowId) => {
+chrome.windows.onFocusChanged.addListener(windowId => {
   current.windowFocused = windowId !== chrome.windows.WINDOW_ID_NONE;
-  if (current.windowFocused) {
-    refreshCurrentTab().then(() => { current.since = Date.now(); });
-  }
+  if (current.windowFocused) refreshCurrentTab().then(() => { current.since = Date.now(); });
 });
 
-// Track tab activation/updates
 chrome.tabs.onActivated.addListener(() => {
   refreshCurrentTab().then(() => { current.since = Date.now(); });
 });
@@ -355,30 +395,23 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
 });
 
-// Alarm for periodic reporting
-chrome.alarms.create(REPORT_ALARM, { periodInMinutes: REPORT_INTERVAL_MIN });
-chrome.alarms.onAlarm.addListener(async (alarm) => {
+chrome.alarms.create(REPORT_ALARM, { periodInMinutes: 1 });
+chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 360 });
+chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === REPORT_ALARM) {
     await tick();
     await sendActivity(false);
   }
+  if (alarm.name === UPDATE_ALARM) await checkForUpdate(true);
 });
 
-// On install/startup
-chrome.runtime.onInstalled.addListener(async () => {
+async function init() {
   await getState();
   await refreshCurrentTab();
   connectWS();
-});
-chrome.runtime.onStartup.addListener(async () => {
-  await getState();
-  await refreshCurrentTab();
-  connectWS();
-});
+  checkForUpdate(false);
+}
 
-// Initial kick (service worker may wake up)
-(async () => {
-  await getState();
-  await refreshCurrentTab();
-  connectWS();
-})();
+chrome.runtime.onInstalled.addListener(init);
+chrome.runtime.onStartup.addListener(init);
+init();

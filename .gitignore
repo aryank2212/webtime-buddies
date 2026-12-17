@@ -1,6 +1,7 @@
 node_modules/
 server/node_modules/
 server/db.json
+server/webtime-buddies-extension.zip
 .DS_Store
 npm-debug.log*
 *.log
