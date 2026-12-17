@@ -23,12 +23,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
+html, body { height: 600px; }
 body {
   width: 380px;
-  min-height: 600px;
   margin: 0;
   position: relative;
-  overflow-x: hidden;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font: 13px/1.45 -apple-system, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
@@ -53,7 +53,8 @@ body::after { bottom: 40px; left: -110px; background: radial-gradient(circle, #3
 @keyframes drift-a { to { transform: translate(-60px, 120px) scale(1.15); } }
 @keyframes drift-b { to { transform: translate(90px, -140px) scale(1.2); } }
 
-.app { padding: 16px 16px 96px; position: relative; z-index: 1; }
+.app { height: 600px; overflow-y: auto; overflow-x: hidden; padding: 16px 16px 118px; position: relative; z-index: 1; scrollbar-width: none; }
+.app::-webkit-scrollbar { display: none; }
 
 .glass {
   background: var(--glass);
@@ -214,10 +215,11 @@ select option { background: #16181e; }
 .msg { min-height: 1.2em; margin: 8px 0 0; color: var(--accent); font-size: 11px; font-weight: 500; }
 .msg.error { color: var(--stop); }
 
-footer { display: flex; justify-content: space-between; padding: 4px 8px 0; font-size: 10.5px; color: rgba(235, 238, 245, 0.34); }
+/* Footer + dock stay pinned to the bottom of the popup */
+.foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; justify-content: space-between; padding: 22px 20px 8px; font-size: 10.5px; color: rgba(235, 238, 245, 0.45); background: linear-gradient(180deg, transparent, rgba(7, 8, 11, 0.85) 55%); pointer-events: none; }
 
 /* Floating dock */
-.dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 2px; padding: 6px; border-radius: 999px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05)); box-shadow: var(--rim), 0 16px 40px -8px rgba(0, 0, 0, 0.7); -webkit-backdrop-filter: blur(30px) saturate(200%); backdrop-filter: blur(30px) saturate(200%); z-index: 5; animation: dock-in 0.8s var(--spring) 0.15s both; }
+.dock { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 2px; padding: 6px; border-radius: 999px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05)); box-shadow: var(--rim), 0 16px 40px -8px rgba(0, 0, 0, 0.7); -webkit-backdrop-filter: blur(30px) saturate(200%); backdrop-filter: blur(30px) saturate(200%); z-index: 5; animation: dock-in 0.8s var(--spring) 0.15s both; }
 @keyframes dock-in { from { opacity: 0; transform: translateX(-50%) translateY(30px) scale(0.9); } to { opacity: 1; transform: translateX(-50%); } }
 .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 74px; padding: 8px 0 7px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 10px; font-weight: 600; cursor: pointer; transition: background 0.4s var(--ease), color 0.3s, transform 0.35s var(--spring), box-shadow 0.4s; }
 .tab svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.4s var(--spring); }
@@ -278,3 +280,11 @@ footer { display: flex; justify-content: space-between; padding: 4px 8px 0; font
 .item:hover .avatar { transform: scale(1.1) rotate(-4deg); }
 input:focus, select:focus { transform: translateY(-1px); }
 input, select { transition: border-color 0.3s, box-shadow 0.3s, background 0.3s, transform 0.35s var(--spring); }
+
+.site-link { display: inline-flex; align-items: center; gap: 3px; margin-top: 1px; font-size: 11.5px; font-weight: 550; color: var(--accent); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: relative; z-index: 1; }
+.site-link svg { width: 11px; height: 11px; flex: 0 0 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; transition: transform 0.35s var(--spring), opacity 0.2s; }
+.site-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.site-link:hover svg { transform: translate(2px, -2px); opacity: 1; }
+
+/* Must beat the generic .glass { position: relative } above */
+.dock.glass { position: fixed; overflow: visible; }

@@ -206,13 +206,18 @@ function renderBuddies(s, room) {
     const me = m.id === s.userId;
     const domain = m.current && m.current.domain;
     const live = !!m.studying;
-    const state = live ? (domain ? `Studying · ${esc(domain)}` : 'Studying') : (m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`);
+    const state = live ? 'Studying' : (m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`);
+    // Buddy-supplied text: only link plain hostnames, never anything else.
+    const site = live && domain && /^[a-z0-9.-]+$/i.test(domain)
+      ? `<a class="site-link" href="https://${esc(domain)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(domain)}">${esc(domain)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`
+      : '';
     return `
       <div class="item ${me ? 'me' : ''}">
         <div class="item-head">
           <div class="who"><span class="avatar ${live ? 'live' : ''}" style="background:${avatarColor(m.id)}">${esc(initial(m.name))}</span><div>
             <strong>${esc(m.name || 'Anonymous')}${me ? ' (you)' : ''}</strong>
             <small class="${live ? 'on' : ''}">${state}</small>
+            ${site}
           </div></div>
           <strong class="time">${fmtDuration(m.todayMs || 0)}</strong>
         </div>
