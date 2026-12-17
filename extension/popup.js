@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const tabs = Array.from(document.querySelectorAll('.tab'));
 const panels = Array.from(document.querySelectorAll('.panel'));
 let status = null;
+let fetchedAt = Date.now();
 let updateDismissed = false;
 
 function fmtDuration(ms) {
@@ -10,6 +11,20 @@ function fmtDuration(ms) {
   const m = total % 60;
   if (!h) return `${m}m`;
   return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function fmtClock(ms) {
+  const t = Math.max(0, Math.floor((ms || 0) / 1000));
+  const h = String(Math.floor(t / 3600)).padStart(2, '0');
+  const m = String(Math.floor((t % 3600) / 60)).padStart(2, '0');
+  const sec = String(t % 60).padStart(2, '0');
+  return `${h}:${m}:${sec}`;
+}
+
+function avatarColor(seed) {
+  let h = 0;
+  for (const c of String(seed || '')) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 38% 38%)`;
 }
 
 function fmtAgo(ts) {
@@ -81,6 +96,7 @@ function renderUpdate(info) {
 
 function render(data) {
   status = data;
+  fetchedAt = Date.now();
   const s = data.state;
   const room = s.lastRoomState;
   const me = room ? (room.members || []).find(m => m.id === s.userId) : null;
@@ -90,15 +106,22 @@ function render(data) {
   $('statusText').title = s.lastError || '';
   $('statusText').className = 'status ' + (connected ? 'online' : (s.roomCode ? 'pending' : ''));
   $('meName').textContent = s.name || 'Me';
-  $('meMeta').textContent = s.roomCode ? `Room ${s.roomCode}` : 'Join a room';
-  $('myTimeToday').textContent = fmtDuration(me ? me.todayMs : localToday(s));
-  $('currentSite').textContent = (s.current && s.current.domain) || 'Nothing tracked yet';
-  const meta = [];
-  if (s.current && s.current.title) meta.push(s.current.title);
-  if (s.current && s.current.browser) meta.push(s.current.browser);
-  if (s.current && s.current.incognito) meta.push('Incognito');
-  if (!s.trackingEnabled) meta.push('Paused');
-  $('currentMeta').textContent = meta.join(' · ') || 'Open a tab to start tracking';
+  $('myTimeToday').textContent = fmtDuration(me && !s.studying ? Math.max(me.todayMs || 0, localToday(s)) : localToday(s));
+  const hero = $('hero');
+  hero.classList.toggle('studying', !!s.studying);
+  hero.classList.toggle('idle', !!s.studying && !s.counting);
+  $('heroLabel').textContent = s.studying ? (s.counting ? 'Studying' : 'Paused — away or in another app') : 'Ready to focus?';
+  $('studyBtn').textContent = s.studying ? 'Stop studying' : 'Start studying';
+  $('timer').textContent = fmtClock(sessionNow());
+  const site = s.current && s.current.domain;
+  $('currentSite').textContent = !s.studying
+    ? 'Nothing is tracked or shared right now.'
+    : (s.current && s.current.incognito ? 'Private window: not recorded' : (site || 'Counting study time'));
+  const share = $('shareToggle');
+  if (document.activeElement !== share) share.checked = s.shareActivity !== false;
+  $('shareHint').textContent = s.shareActivity === false
+    ? 'Buddies only see that you are studying.'
+    : 'Only the website name, never the page or title.';
   $('myStreak').textContent = me ? (me.streak || 0) : 0;
   $('myStars').textContent = me ? (me.stars || 0) : 0;
   $('roomCount').textContent = room ? room.members.length : 0;
@@ -113,9 +136,16 @@ function render(data) {
   renderSettings(s);
 }
 
+function sessionNow() {
+  const s = status && status.state;
+  if (!s || !s.studying) return 0;
+  return s.sessionMs + (s.counting ? Date.now() - fetchedAt : 0);
+}
+
 function localToday(s) {
   const key = todayKey();
-  return (s.localTotals && s.localTotals[key] && s.localTotals[key].totalMs) || 0;
+  const base = (s.localTotals && s.localTotals[key] && s.localTotals[key].totalMs) || 0;
+  return base + (s.studying && s.counting ? Date.now() - fetchedAt : 0);
 }
 
 function todayKey() {
@@ -131,23 +161,17 @@ function renderBuddies(s, room) {
   }
   box.innerHTML = [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0)).map(m => {
     const me = m.id === s.userId;
-    const domain = (m.current && m.current.domain) || 'No activity';
-    const title = (m.current && m.current.title) || (m.online ? 'Active now' : `Seen ${fmtAgo(m.lastSeen)}`);
+    const domain = m.current && m.current.domain;
+    const live = !!m.studying;
+    const state = live ? (domain ? `Studying · ${esc(domain)}` : 'Studying') : (m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`);
     return `
       <div class="item ${me ? 'me' : ''}">
         <div class="item-head">
-          <div class="who"><span class="avatar">${esc(initial(m.name))}</span><div>
+          <div class="who"><span class="avatar ${live ? 'live' : ''}" style="background:${avatarColor(m.id)}">${esc(initial(m.name))}</span><div>
             <strong>${esc(m.name || 'Anonymous')}${me ? ' (you)' : ''}</strong>
-            <small class="${m.online ? 'on' : ''}">${m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`}</small>
+            <small class="${live ? 'on' : ''}">${state}</small>
           </div></div>
           <strong class="time">${fmtDuration(m.todayMs || 0)}</strong>
-        </div>
-        <div class="activity"><span>${esc(domain)}</span><small>${esc(title)}</small></div>
-        <div class="tags">
-          <span>${esc((m.current && m.current.browser) || 'Browser')}</span>
-          ${m.current && m.current.incognito ? '<span>Incognito</span>' : ''}
-          <span>★ ${m.stars || 0}</span>
-          <span>🔥 ${m.streak || 0}</span>
         </div>
       </div>`;
   }).join('');
@@ -174,8 +198,8 @@ function renderStreaks(s, room) {
     .map((m, i) => `
       <div class="item streak ${i === 0 && m.streak ? 'leader' : ''}">
         <div class="rank">${i + 1}</div>
-        <div class="grow"><strong>${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</strong><small>${fmtDuration(m.todayMs || 0)} today</small></div>
-        <div class="right"><strong>${m.streak || 0}d</strong><small>${'★'.repeat(Math.min(m.stars || 0, 8)) || '—'}</small></div>
+        <div class="grow"><strong>${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</strong><small>${fmtDuration(m.todayMs || 0)} studied today</small></div>
+        <div class="right"><strong>${m.streak || 0}d</strong><small>${m.stars ? `${m.stars} star${m.stars === 1 ? '' : 's'}` : ''}</small></div>
       </div>`).join('');
 }
 
@@ -242,7 +266,6 @@ function renderSettings(s) {
   const active = document.activeElement;
   if (active !== $('nameInput')) $('nameInput').value = s.name || '';
   if (active !== $('roomInput')) $('roomInput').value = s.roomCode || '';
-  $('trackingToggle').checked = s.trackingEnabled !== false;
 }
 
 async function refresh() {
@@ -257,16 +280,31 @@ $('settingsForm').addEventListener('submit', async e => {
   const res = await send({
     type: 'save_settings',
     name: $('nameInput').value.trim() || 'Me',
-    roomCode: $('roomInput').value.trim().toUpperCase(),
-    trackingEnabled: $('trackingToggle').checked
+    roomCode: $('roomInput').value.trim().toUpperCase()
   });
   msg($('settingsMsg'), res && res.ok ? 'Saved.' : (res && res.error) || 'Could not save.', !(res && res.ok));
   await refresh();
 });
 
 $('genRoomBtn').addEventListener('click', () => {
-  const words = ['FOCUS', 'GRIND', 'SHIP', 'FLOW', 'SPRINT'];
-  $('roomInput').value = `${words[Math.floor(Math.random() * words.length)]}-${Math.floor(100 + Math.random() * 900)}`;
+  // Room codes are the only thing keeping strangers out, so make them hard to guess.
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const code = Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+  $('roomInput').value = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+});
+
+$('studyBtn').addEventListener('click', async () => {
+  const btn = $('studyBtn');
+  btn.disabled = true;
+  await send({ type: status && status.state.studying ? 'stop_study' : 'start_study' });
+  btn.disabled = false;
+  await refresh();
+});
+
+$('shareToggle').addEventListener('change', async e => {
+  await send({ type: 'set_share', value: e.target.checked });
+  await refresh();
 });
 
 $('syncNowBtn').addEventListener('click', async () => {
@@ -356,4 +394,9 @@ $('treatList').addEventListener('click', async e => {
   try { await send({ type: 'check_update', silent: true }); } catch {}
   await refresh();
 })();
-setInterval(refresh, 2000);
+setInterval(refresh, 3000);
+setInterval(() => {
+  if (!status || !status.state.studying) return;
+  $('timer').textContent = fmtClock(sessionNow());
+  $('myTimeToday').textContent = fmtDuration(localToday(status.state));
+}, 1000);

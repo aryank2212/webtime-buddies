@@ -7,13 +7,13 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0e1016; --panel: #151823; --line: #262b3d; --text: #eceef6; --muted: #8d94ab;
-      --grad: linear-gradient(135deg, #8b7cf6 0%, #6ea8fe 100%);
+      --bg: #0a0a0b; --panel: rgba(255,255,255,0.06); --line: rgba(255,255,255,0.1); --text: #f4f4f5; --muted: #8e8e97;
+      --grad: #3ddc84;
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
     body {
-      background: radial-gradient(120% 80% at 50% -20%, rgba(139, 124, 246, 0.22), transparent 60%), var(--bg);
+      background: radial-gradient(90% 60% at 100% 0%, rgba(61, 220, 132, 0.14), transparent 70%), var(--bg);
       color: var(--text);
       font: 14px/1.5 "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       -webkit-font-smoothing: antialiased;
@@ -25,10 +25,10 @@
     }
     @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
     .head { display: flex; align-items: center; gap: 10px; }
-    .mark { width: 28px; height: 28px; border-radius: 9px; background: var(--grad); box-shadow: 0 2px 10px rgba(139, 124, 246, 0.45); flex: 0 0 28px; }
+    .mark { width: 28px; height: 28px; border-radius: 50%; background: var(--grad); flex: 0 0 28px; }
     .from { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
-    .text { flex: 1; margin: 0; padding: 12px 14px; font-size: 16px; font-weight: 500; white-space: pre-wrap; word-break: break-word; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-    button { align-self: flex-end; border: 0; border-radius: 10px; padding: 9px 18px; background: var(--grad); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(139, 124, 246, 0.35); }
+    .text { flex: 1; margin: 0; padding: 12px 14px; font-size: 16px; font-weight: 500; white-space: pre-wrap; word-break: break-word; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+    button { align-self: flex-end; border: 0; border-radius: 12px; padding: 9px 18px; background: var(--grad); color: #04230f; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
     button:hover { filter: brightness(1.08); }
   </style>
 </head>

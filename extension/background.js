@@ -4,6 +4,7 @@ const GITHUB_ZIP_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-bud
 const REPORT_ALARM = 'wtb-report';
 const UPDATE_ALARM = 'wtb-update';
 const IDLE_THRESHOLD_SEC = 60;
+const MAX_TICK_MS = 90 * 1000;
 
 let ws = null;
 let wsReady = false;
@@ -14,12 +15,9 @@ let current = {
   domain: '',
   browser: detectBrowser(),
   incognito: false,
-  since: Date.now(),
-  windowFocused: true
+  since: Date.now()
 };
-let lastTick = Date.now();
-let pendingMs = 0;
-let pendingDomain = '';
+let tickLock = Promise.resolve();
 
 function detectBrowser() {
   const ua = navigator.userAgent || '';
@@ -38,8 +36,8 @@ function detectBrowser() {
 function domainFromUrl(url) {
   try {
     const u = new URL(url);
+    // Only real websites count; chrome://, file://, extension pages etc. are ignored.
     if (u.protocol === 'http:' || u.protocol === 'https:') return u.hostname;
-    if (u.protocol) return u.protocol.replace(':', '');
     return '';
   } catch {
     return '';
@@ -48,7 +46,8 @@ function domainFromUrl(url) {
 
 async function getState() {
   const data = await chrome.storage.local.get([
-    'userId', 'name', 'roomCode', 'trackingEnabled', 'localTotals',
+    'userId', 'name', 'roomCode', 'studying', 'studySince', 'sessionMs', 'shareActivity',
+    'tickAt', 'pendingMs', 'pendingDomain', 'localTotals',
     'starsSeen', 'updateAvailable', 'lastUpdateCheck', 'updateError',
     'lastRoomState', 'lastSyncAt', 'lastError'
   ]);
@@ -56,7 +55,10 @@ async function getState() {
     data.userId = crypto.randomUUID();
     await chrome.storage.local.set({ userId: data.userId });
   }
-  if (data.trackingEnabled === undefined) data.trackingEnabled = true;
+  data.studying = !!data.studying;
+  data.sessionMs = data.sessionMs || 0;
+  data.pendingMs = data.pendingMs || 0;
+  if (data.shareActivity === undefined) data.shareActivity = true;
   if (!data.name) data.name = 'Me';
   if (!data.localTotals) data.localTotals = {};
   if (!data.roomCode) data.roomCode = '';
@@ -68,46 +70,71 @@ function todayKey(ts = Date.now()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-async function addLocalTime(domain, ms) {
-  if (ms <= 0) return;
-  const state = await getState();
+function addToTotals(totals, domain, ms) {
   const date = todayKey();
-  const totals = state.localTotals || {};
   totals[date] = totals[date] || { totalMs: 0, domains: {} };
   totals[date].totalMs += ms;
   if (domain) totals[date].domains[domain] = (totals[date].domains[domain] || 0) + ms;
   const keys = Object.keys(totals).sort();
   while (keys.length > 30) delete totals[keys.shift()];
-  await chrome.storage.local.set({ localTotals: totals });
 }
 
 async function refreshCurrentTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return;
-    current.url = tab.url || '';
-    current.title = tab.title || '';
-    current.domain = domainFromUrl(current.url);
     current.incognito = !!tab.incognito;
+    // Private windows are never recorded or shared, not even their address.
+    current.url = current.incognito ? '' : (tab.url || '');
+    current.title = current.incognito ? '' : (tab.title || '');
+    current.domain = current.incognito ? '' : domainFromUrl(current.url);
     current.browser = detectBrowser();
   } catch {}
 }
 
-async function tick() {
+async function isUserActive() {
+  try {
+    const win = await chrome.windows.getLastFocused();
+    if (!win || !win.focused) return false;
+  } catch {
+    return false;
+  }
+  const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
+  return idleState === 'active';
+}
+
+// Time only counts while a study session is running, the browser is focused and the user isn't idle.
+// Serialized so the alarm and the popup can't count the same interval twice.
+function tick() {
+  const run = tickLock.then(tickNow);
+  tickLock = run.catch(() => {});
+  return run;
+}
+
+async function tickNow() {
   const state = await getState();
   const now = Date.now();
-  const elapsed = now - lastTick;
-  lastTick = now;
-  if (!state.trackingEnabled) return;
-
-  const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
-  const isActive = current.windowFocused && idleState === 'active';
-  await refreshCurrentTab();
-  if (isActive && current.domain) {
-    pendingMs += elapsed;
-    pendingDomain = current.domain;
-    await addLocalTime(current.domain, elapsed);
+  const elapsed = Math.min(Math.max(now - (state.tickAt || now), 0), MAX_TICK_MS);
+  const patch = { tickAt: now };
+  let counting = false;
+  if (state.studying) {
+    await refreshCurrentTab();
+    counting = await isUserActive();
+    if (counting && elapsed > 0) {
+      const totals = state.localTotals || {};
+      addToTotals(totals, current.domain, elapsed);
+      patch.localTotals = totals;
+      patch.sessionMs = state.sessionMs + elapsed;
+      patch.pendingMs = state.pendingMs + elapsed;
+      patch.pendingDomain = shareDomain(state) ? current.domain : '';
+    }
   }
+  await chrome.storage.local.set(patch);
+  return counting;
+}
+
+function shareDomain(state) {
+  return state.studying && state.shareActivity && !current.incognito;
 }
 
 async function connectWS() {
@@ -205,6 +232,8 @@ function scheduleReconnect() {
   }, 5000);
 }
 
+// Buddies only ever see: whether you're studying, your counted time, and (if you allow it) the site's domain.
+// Never the full URL, the page title, or anything from a private window.
 async function sendActivity(force = false) {
   const state = await getState();
   if (!state.roomCode) return;
@@ -213,25 +242,39 @@ async function sendActivity(force = false) {
     if (!force) return;
   }
   if (!wsReady || !ws || ws.readyState !== WebSocket.OPEN) return;
-  const deltaMs = pendingMs;
-  const domain = pendingDomain || current.domain;
+  const deltaMs = state.pendingMs;
   if (deltaMs <= 0 && !force) return;
+  const sharing = shareDomain(state) && !!current.domain;
   try {
     ws.send(JSON.stringify({
       type: 'activity',
       date: todayKey(),
       deltaMs,
+      studying: state.studying,
       current: {
-        url: current.url,
-        title: current.title,
-        domain,
-        browser: current.browser,
-        incognito: current.incognito,
-        since: current.since
+        url: '',
+        title: '',
+        domain: sharing ? current.domain : '',
+        browser: sharing ? current.browser : '',
+        incognito: false,
+        since: state.studying ? (state.studySince || Date.now()) : Date.now()
       }
     }));
-    pendingMs = 0;
+    await chrome.storage.local.set({ pendingMs: 0, pendingDomain: '' });
   } catch {}
+}
+
+async function setStudying(on) {
+  const state = await getState();
+  if (on === state.studying) return;
+  if (on) {
+    await chrome.storage.local.set({ studying: true, studySince: Date.now(), sessionMs: 0, tickAt: Date.now(), pendingMs: 0 });
+  } else {
+    await tick(); // flush the last stretch before stopping
+    await chrome.storage.local.set({ studying: false, studySince: null, tickAt: Date.now() });
+  }
+  await refreshCurrentTab();
+  await sendActivity(true);
 }
 
 function isNewerThanInstalled(info) {
@@ -354,6 +397,7 @@ async function downloadUpdate() {
 async function handleMessage(msg) {
   switch (msg.type) {
     case 'get_status': {
+      const counting = await tick();
       const state = await getState();
       await refreshCurrentTab();
       if (state.roomCode && (!ws || ws.readyState !== WebSocket.OPEN)) connectWS();
@@ -364,7 +408,12 @@ async function handleMessage(msg) {
           name: state.name,
           roomCode: state.roomCode,
           serverUrl: DEFAULT_SERVER,
-          trackingEnabled: state.trackingEnabled,
+          studying: state.studying,
+          studySince: state.studySince || null,
+          sessionMs: state.sessionMs,
+          counting,
+          tickAt: state.tickAt || Date.now(),
+          shareActivity: state.shareActivity,
           localTotals: state.localTotals,
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
@@ -380,7 +429,6 @@ async function handleMessage(msg) {
       const patch = {};
       if (typeof msg.name === 'string') patch.name = msg.name.slice(0, 40) || 'Me';
       if (typeof msg.roomCode === 'string') patch.roomCode = msg.roomCode.trim().toUpperCase().slice(0, 20);
-      if (typeof msg.trackingEnabled === 'boolean') patch.trackingEnabled = msg.trackingEnabled;
       await chrome.storage.local.set(patch);
       disconnectWS();
       await connectWS();
@@ -390,6 +438,16 @@ async function handleMessage(msg) {
       }
       return { ok: true };
     }
+    case 'start_study':
+      await setStudying(true);
+      return { ok: true };
+    case 'stop_study':
+      await setStudying(false);
+      return { ok: true };
+    case 'set_share':
+      await chrome.storage.local.set({ shareActivity: !!msg.value });
+      await sendActivity(true);
+      return { ok: true };
     case 'connect':
       await connectWS();
       return { ok: true };
@@ -448,8 +506,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 chrome.windows.onFocusChanged.addListener(windowId => {
-  current.windowFocused = windowId !== chrome.windows.WINDOW_ID_NONE;
-  if (current.windowFocused) refreshCurrentTab().then(() => { current.since = Date.now(); });
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshCurrentTab().then(() => { current.since = Date.now(); });
 });
 
 chrome.tabs.onActivated.addListener(() => {
@@ -457,6 +514,7 @@ chrome.tabs.onActivated.addListener(() => {
 });
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (tab.active && (changeInfo.url || changeInfo.title)) {
+    if (tab.incognito) return;
     if (changeInfo.url) {
       current.url = changeInfo.url;
       current.domain = domainFromUrl(changeInfo.url);
@@ -486,6 +544,10 @@ async function init() {
   checkForUpdate(false);
 }
 
+// A study session never carries over a browser restart.
+chrome.runtime.onStartup.addListener(async () => {
+  await chrome.storage.local.set({ studying: false, studySince: null, pendingMs: 0 });
+  init();
+});
 chrome.runtime.onInstalled.addListener(init);
-chrome.runtime.onStartup.addListener(init);
 init();

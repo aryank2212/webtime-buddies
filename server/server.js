@@ -58,6 +58,7 @@ function ensureMember(room, userId, name) {
       joinedAt: Date.now(),
       lastSeen: Date.now(),
       online: false,
+      studying: false,
       current: { url: '', title: '', domain: '', browser: '', incognito: false, since: Date.now() },
       totals: {},
       dailyDomains: {},
@@ -136,8 +137,9 @@ function publicRoomState(room) {
       id: m.id,
       name: m.name,
       online: m.online,
+      studying: !!m.online && !!m.studying,
       lastSeen: m.lastSeen,
-      current: m.current,
+      current: m.online && m.studying ? { domain: (m.current && m.current.domain) || '', browser: (m.current && m.current.browser) || '', since: m.current && m.current.since } : { domain: '', browser: '', since: 0 },
       todayMs: dailyTotal(m, todayKey()),
       totals: m.totals,
       stars: m.stars || 0,
@@ -149,9 +151,9 @@ function publicRoomState(room) {
   };
 }
 
+// Room codes act as the only password, so they are never listed anywhere.
 function roomSummary(room) {
   return {
-    code: room.code,
     members: Object.keys(room.members).length,
     online: Object.values(room.members).filter(m => m.online).length,
     createdAt: room.createdAt
@@ -283,12 +285,11 @@ wss.on('connection', ws => {
       ws._userId = userId;
       recentJoins.unshift({
         at: Date.now(),
-        room: roomCode,
         name,
         version: String(msg.version || 'unknown').slice(0, 20)
       });
       recentJoins.length = Math.min(recentJoins.length, 50);
-      console.log('join', roomCode, name, recentJoins[0].version);
+      console.log('join', name, recentJoins[0].version);
       saveDB(db);
       ws.send(JSON.stringify({ type: 'joined', room: publicRoomState(room), userId }));
       broadcast(roomCode);
@@ -317,13 +318,15 @@ wss.on('connection', ws => {
         const domain = (msg.current && msg.current.domain) || 'unknown';
         member.dailyDomains[date][domain] = (member.dailyDomains[date][domain] || 0) + deltaMs;
       }
+      member.studying = msg.studying === true;
       if (msg.current) {
+        // Only the domain is kept: no URLs, no page titles, nothing from private windows.
         member.current = {
-          url: String(msg.current.url || '').slice(0, 500),
-          title: String(msg.current.title || '').slice(0, 200),
+          url: '',
+          title: '',
           domain: String(msg.current.domain || '').slice(0, 200),
           browser: String(msg.current.browser || '').slice(0, 60),
-          incognito: !!msg.current.incognito,
+          incognito: false,
           since: msg.current.since || Date.now()
         };
       }
@@ -404,6 +407,8 @@ wss.on('connection', ws => {
       const member = db.rooms[ws._roomCode].members[ws._userId];
       if (member) {
         member.online = false;
+        member.studying = false;
+        member.current = { url: '', title: '', domain: '', browser: '', incognito: false, since: Date.now() };
         member.lastSeen = Date.now();
         saveDB(db);
         broadcast(ws._roomCode);

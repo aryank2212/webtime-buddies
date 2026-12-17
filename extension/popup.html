@@ -9,30 +9,9 @@
 <body>
   <div class="app">
     <header class="top">
-      <h1>Webtime <span>Buddies</span></h1>
+      <div class="brand">Webtime Buddies</div>
       <span class="status" id="statusText">Connecting…</span>
     </header>
-
-    <section class="card summary">
-      <div class="summary-head">
-        <div>
-          <p class="label">You</p>
-          <p class="name" id="meName">—</p>
-          <p class="meta" id="meMeta">No room</p>
-        </div>
-        <div class="right">
-          <p class="label">Today</p>
-          <p class="time" id="myTimeToday">0m</p>
-        </div>
-      </div>
-      <p class="site" id="currentSite">Nothing tracked yet</p>
-      <p class="meta" id="currentMeta">Open a tab to start tracking</p>
-      <div class="stats">
-        <div><strong id="myStreak">0</strong><span>streak</span></div>
-        <div><strong id="myStars">0</strong><span>stars</span></div>
-        <div><strong id="roomCount">0</strong><span>in room</span></div>
-      </div>
-    </section>
 
     <div class="update" id="updateBanner" hidden>
       <div>
@@ -40,29 +19,52 @@
         <p id="updateText"></p>
       </div>
       <div class="update-actions">
-        <button class="btn small" id="installUpdateBtn">Download</button>
+        <button class="btn small accent" id="installUpdateBtn">Download</button>
         <button class="btn small ghost" id="dismissUpdateBtn">Later</button>
       </div>
     </div>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="buddies">Buddies</button>
-      <button class="tab" data-tab="streaks">Streaks</button>
-      <button class="tab" data-tab="treats">Treats</button>
-      <button class="tab" data-tab="settings">Settings</button>
-    </nav>
+    <section class="hero glass" id="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow" id="heroLabel">Ready to focus?</p>
+          <p class="name" id="meName">—</p>
+        </div>
+        <div class="today">
+          <p class="eyebrow">Studied today</p>
+          <p class="today-time" id="myTimeToday">0m</p>
+        </div>
+      </div>
+
+      <p class="timer" id="timer">00:00:00</p>
+      <p class="site" id="currentSite">Nothing is tracked or shared right now.</p>
+
+      <button class="cta" id="studyBtn" type="button">Start studying</button>
+
+      <label class="privacy">
+        <input type="checkbox" id="shareToggle" />
+        <span class="switch"></span>
+        <span class="privacy-text"><strong>Show my live site to buddies</strong><small id="shareHint">Only the website name, never the page or title.</small></span>
+      </label>
+
+      <div class="stats">
+        <div><strong id="myStreak">0</strong><span>day streak</span></div>
+        <div><strong id="myStars">0</strong><span>stars</span></div>
+        <div><strong id="roomCount">0</strong><span>in room</span></div>
+      </div>
+    </section>
 
     <main>
       <section class="panel active" id="tab-buddies">
-        <form id="messageForm" class="form compose">
-          <textarea id="messageText" rows="2" maxlength="300" placeholder="Send a message to your buddies…" aria-label="Message"></textarea>
+        <div id="buddiesList" class="list"></div>
+        <form id="messageForm" class="compose glass">
+          <input id="messageText" type="text" maxlength="300" placeholder="Send a nudge to your buddies" aria-label="Message" autocomplete="off" />
           <div class="compose-bar">
             <select id="messageTo" aria-label="Send to"></select>
-            <button class="btn primary" type="submit">Send</button>
+            <button class="btn accent" type="submit">Send</button>
           </div>
           <p class="msg" id="messageMsg"></p>
         </form>
-        <div id="buddiesList" class="list"></div>
       </section>
 
       <section class="panel" id="tab-streaks">
@@ -71,10 +73,10 @@
 
       <section class="panel" id="tab-treats">
         <div class="treat-summary">
-          <div><p class="label">You owe</p><strong class="owe" id="youOwe">0</strong></div>
-          <div><p class="label">Owed to you</p><strong class="owed" id="owedToYou">0</strong></div>
+          <div class="glass"><p class="eyebrow">You owe</p><strong class="owe" id="youOwe">0</strong></div>
+          <div class="glass"><p class="eyebrow">Owed to you</p><strong class="owed" id="owedToYou">0</strong></div>
         </div>
-        <form id="treatForm" class="form">
+        <form id="treatForm" class="form glass">
           <div class="row">
             <label><span>From</span><select id="treatFrom"></select></label>
             <label><span>To</span><select id="treatTo"></select></label>
@@ -84,14 +86,14 @@
             <label><span>Currency</span><input type="text" id="treatCurrency" value="USD" maxlength="6" /></label>
           </div>
           <label><span>Note</span><input type="text" id="treatNote" maxlength="140" /></label>
-          <button class="btn primary" type="submit">Add treat</button>
+          <button class="btn accent block" type="submit">Add treat</button>
           <p class="msg" id="treatMsg"></p>
         </form>
         <div id="treatList" class="list"></div>
       </section>
 
       <section class="panel" id="tab-settings">
-        <form id="settingsForm" class="form">
+        <form id="settingsForm" class="form glass">
           <label><span>Name</span><input type="text" id="nameInput" maxlength="40" /></label>
           <label>
             <span>Room code</span>
@@ -100,21 +102,39 @@
               <button class="btn ghost" type="button" id="genRoomBtn">Generate</button>
             </div>
           </label>
-          <label class="toggle">
-            <input type="checkbox" id="trackingToggle" checked />
-            <span class="toggle-ui"></span>
-            <span>Track web time</span>
-          </label>
           <div class="actions">
-            <button class="btn primary" type="submit">Save &amp; connect</button>
+            <button class="btn accent grow" type="submit">Save &amp; connect</button>
             <button class="btn ghost" type="button" id="syncNowBtn">Sync</button>
           </div>
           <p class="msg" id="settingsMsg"></p>
         </form>
+        <div class="note glass">
+          <strong>What buddies can see</strong>
+          <p>Only while a study session is running: your counted study time and, if you allow it, the website name. Nothing is tracked or shared when you are not studying, and private windows are never recorded.</p>
+        </div>
       </section>
     </main>
 
     <footer><span id="footSync">Not synced</span><span id="footBrowser"></span></footer>
+
+    <nav class="dock glass" aria-label="Sections">
+      <button class="tab active" data-tab="buddies" aria-label="Buddies">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 13.8c2.4 0 4 1.7 4 4.2"/></svg>
+        <span>Buddies</span>
+      </button>
+      <button class="tab" data-tab="streaks" aria-label="Streaks">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.6 3-1.4 4.6-3 6.4C7.4 11.2 6.5 12.8 6.5 15a5.5 5.5 0 0 0 11 0c0-2.2-1-3.9-2.2-5.2-.3 1.2-1 1.9-1.8 2.2.4-3.3-.4-6.6-1.5-9z"/></svg>
+        <span>Streaks</span>
+      </button>
+      <button class="tab" data-tab="treats" aria-label="Treats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9v11M4 13h16M12 9c-2.5 0-4-1-4-2.5S9.3 4 10.5 4C12 4 12 7 12 9zm0 0c2.5 0 4-1 4-2.5S14.7 4 13.5 4C12 4 12 7 12 9z"/></svg>
+        <span>Treats</span>
+      </button>
+      <button class="tab" data-tab="settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
   </div>
   <script src="popup.js" type="module"></script>
 </body>
