@@ -29,7 +29,7 @@ body {
   margin: 0;
   position: relative;
   overflow: hidden;
-  background: var(--bg);
+  background: linear-gradient(180deg, rgba(7, 8, 11, 0.35), rgba(7, 8, 11, 0.62)), url('images/bg.jpg') center / cover no-repeat, var(--bg);
   color: var(--text);
   font: 13px/1.45 -apple-system, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   letter-spacing: -0.003em;
@@ -45,7 +45,7 @@ body::before, body::after {
   height: 300px;
   border-radius: 50%;
   filter: blur(60px);
-  opacity: 0.55;
+  opacity: 0.32;
   pointer-events: none;
 }
 body::before { top: -90px; right: -80px; background: radial-gradient(circle, #1fb26b, transparent 68%); animation: drift-a 16s ease-in-out infinite alternate; }
