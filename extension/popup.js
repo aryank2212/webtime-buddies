@@ -1,29 +1,25 @@
-// Webtime Buddies - popup UI
-
-const $ = (id) => document.getElementById(id);
+const $ = id => document.getElementById(id);
 const tabs = Array.from(document.querySelectorAll('.tab'));
-const panels = Array.from(document.querySelectorAll('.tab-panel'));
-
-let currentStatus = null;
+const panels = Array.from(document.querySelectorAll('.panel'));
+let status = null;
+let updateDismissed = false;
 
 function fmtDuration(ms) {
-  ms = Math.max(0, Math.floor(ms || 0));
-  const totalMin = Math.floor(ms / 60000);
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  if (h <= 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  const total = Math.max(0, Math.floor((ms || 0) / 60000));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (!h) return `${m}m`;
+  return m ? `${h}h ${m}m` : `${h}h`;
 }
 
-function fmtTimeAgo(ts) {
+function fmtAgo(ts) {
   if (!ts) return 'never';
-  const diff = Date.now() - ts;
-  if (diff < 15000) return 'just now';
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`;
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  return `${Math.floor(diff / 86400000)}d ago`;
+  const d = Date.now() - ts;
+  if (d < 15000) return 'now';
+  if (d < 60000) return `${Math.floor(d / 1000)}s ago`;
+  if (d < 3600000) return `${Math.floor(d / 60000)}m ago`;
+  if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`;
+  return `${Math.floor(d / 86400000)}d ago`;
 }
 
 function fmtDate(ts) {
@@ -33,28 +29,25 @@ function fmtDate(ts) {
     ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function esc(str) {
+  return String(str || '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
 }
 
-function getInitial(name) {
-  const n = (name || '?').trim();
+function initial(name) {
+  const n = String(name || '?').trim();
   return n ? n[0].toUpperCase() : '?';
 }
 
-async function sendMsg(msg) {
-  return chrome.runtime.sendMessage(msg);
+function msg(el, text, error = false) {
+  el.textContent = text;
+  el.className = 'msg' + (error ? ' error' : '');
+  if (text) setTimeout(() => { if (el.textContent === text) el.textContent = ''; }, 3000);
 }
 
-function showMsg(el, text, isError = false) {
-  el.textContent = text;
-  el.className = 'form-msg' + (isError ? ' error' : '');
-  if (text) setTimeout(() => { if (el.textContent === text) el.textContent = ''; }, 3000);
+function send(message) {
+  return chrome.runtime.sendMessage(message);
 }
 
 function switchTab(name) {
@@ -64,314 +57,303 @@ function switchTab(name) {
 
 tabs.forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 
-function detectBrowserLabel() {
+function browserLabel() {
   const ua = navigator.userAgent || '';
-  const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
-  const brandStr = brands.map(b => b.brand).join(' ');
-  if (brandStr.includes('Brave') || navigator.brave) return 'Brave';
-  if (brandStr.includes('Opera') || ua.includes('OPR/')) return 'Opera';
-  if (brandStr.includes('Vivaldi') || ua.includes('Vivaldi')) return 'Vivaldi';
-  if (brandStr.includes('Microsoft Edge') || ua.includes('Edg/')) return 'Edge';
-  if (brandStr.includes('Google Chrome') || ua.includes('Chrome/')) return 'Chrome';
+  if (ua.includes('Edg/')) return 'Edge';
+  if (ua.includes('OPR/')) return 'Opera';
   if (ua.includes('Firefox/')) return 'Firefox';
+  if (ua.includes('Chrome/')) return 'Chrome';
   if (ua.includes('Safari/')) return 'Safari';
   return 'Browser';
 }
 
-function render(status) {
-  currentStatus = status;
-  const s = status.state;
+function renderUpdate(info) {
+  const banner = $('updateBanner');
+  const show = !!(info && !updateDismissed);
+  banner.hidden = !show;
+  if (!show) return;
+  const s = status && status.state;
+  $('updateTitle').textContent = `Update ${info.version}`;
+  $('updateText').textContent = s && s.updateError
+    ? `Download failed: ${s.updateError}`
+    : 'Download and drag the ZIP onto chrome://extensions.';
+}
+
+function render(data) {
+  status = data;
+  const s = data.state;
   const room = s.lastRoomState;
   const me = room ? (room.members || []).find(m => m.id === s.userId) : null;
-
-  // header status
   const connected = !!(s.wsReady && room);
-  $('statusDot').className = 'status-dot ' + (connected ? 'online' : (s.roomCode ? 'connecting' : ''));
-  $('statusText').textContent = connected ? 'Live' : (s.roomCode ? 'Connecting…' : 'No room');
 
-  // me panel
+  $('statusText').textContent = connected ? 'Live' : (s.lastError ? 'Connection issue' : (s.roomCode ? 'Connecting…' : 'No room'));
+  $('statusText').title = s.lastError || '';
+  $('statusText').className = 'status ' + (connected ? 'online' : (s.roomCode ? 'pending' : ''));
   $('meName').textContent = s.name || 'Me';
-  $('meMeta').textContent = s.roomCode ? `Room: ${s.roomCode} · ${connected ? 'synced' : 'waiting for server'}` : 'Set a room code in Settings';
-  $('myTimeToday').textContent = fmtDuration(me ? me.todayMs : getLocalTodayTotal(s));
-
-  const current = s.current || {};
-  $('currentSite').textContent = current.domain || 'Nothing tracked yet';
-  const metaParts = [];
-  if (current.title) metaParts.push(current.title);
-  if (current.browser) metaParts.push(current.browser);
-  if (current.incognito) metaParts.push('Incognito');
-  if (!s.trackingEnabled) metaParts.push('Tracking paused');
-  $('currentMeta').textContent = metaParts.join(' · ') || 'Open a tab to start tracking';
-
+  $('meMeta').textContent = s.roomCode ? `Room ${s.roomCode}` : 'Join a room';
+  $('myTimeToday').textContent = fmtDuration(me ? me.todayMs : localToday(s));
+  $('currentSite').textContent = (s.current && s.current.domain) || 'Nothing tracked yet';
+  const meta = [];
+  if (s.current && s.current.title) meta.push(s.current.title);
+  if (s.current && s.current.browser) meta.push(s.current.browser);
+  if (s.current && s.current.incognito) meta.push('Incognito');
+  if (!s.trackingEnabled) meta.push('Paused');
+  $('currentMeta').textContent = meta.join(' · ') || 'Open a tab to start tracking';
   $('myStreak').textContent = me ? (me.streak || 0) : 0;
   $('myStars').textContent = me ? (me.stars || 0) : 0;
-  $('roomCount').textContent = room ? (room.members || []).length : 0;
+  $('roomCount').textContent = room ? room.members.length : 0;
+  $('footSync').textContent = s.lastSyncAt ? `Synced ${fmtAgo(s.lastSyncAt)}` : 'Not synced';
+  $('footBrowser').textContent = browserLabel();
 
-  // footer
-  $('footSync').textContent = s.lastSyncAt ? `Synced ${fmtTimeAgo(s.lastSyncAt)}` : 'Not synced yet';
-  $('footBrowser').textContent = detectBrowserLabel();
-
+  renderUpdate(s.updateAvailable);
   renderBuddies(s, room);
+  renderMessageTargets(s, room);
   renderStreaks(s, room);
   renderTreats(s, room);
   renderSettings(s);
 }
 
-function getLocalTodayTotal(s) {
-  const d = new Date();
-  const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function localToday(s) {
+  const key = todayKey();
   return (s.localTotals && s.localTotals[key] && s.localTotals[key].totalMs) || 0;
 }
 
-function renderBuddies(s, room) {
-  const container = $('buddiesList');
-  if (!room || !(room.members || []).length) {
-    container.innerHTML = '<div class="empty">Join a room in Settings to see your friends here. Share the same room code and server URL.</div>';
-    return;
-  }
-  const members = [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0));
-  container.innerHTML = members.map(m => {
-    const isMe = m.id === s.userId;
-    const domain = (m.current && m.current.domain) || 'No activity yet';
-    const title = (m.current && m.current.title) || (m.online ? 'Active now' : 'Last seen ' + fmtTimeAgo(m.lastSeen));
-    const browser = (m.current && m.current.browser) || 'Unknown';
-    const incog = m.current && m.current.incognito;
-    const presence = m.online ? '<span class="pres-dot on"></span>Online' : `<span class="pres-dot"></span>Seen ${fmtTimeAgo(m.lastSeen)}`;
-    return `
-      <article class="buddy-card ${isMe ? 'is-me' : ''}">
-        <div class="buddy-top">
-          <div class="buddy-name-row">
-            <div class="avatar">${escapeHtml(getInitial(m.name))}</div>
-            <div style="min-width:0">
-              <div class="buddy-name">${escapeHtml(m.name || 'Anonymous')}${isMe ? ' <span style="color:var(--ink-faint);font-weight:600">(you)</span>' : ''}</div>
-              <div class="buddy-presence">${presence}</div>
-            </div>
-          </div>
-          <div class="buddy-time">${fmtDuration(m.todayMs || 0)}</div>
-        </div>
-        <div class="buddy-activity">
-          <div class="buddy-domain">${escapeHtml(domain)}</div>
-          <div class="buddy-title">${escapeHtml(title)}</div>
-        </div>
-        <div class="buddy-footer">
-          <span class="badge browser">${escapeHtml(browser)}</span>
-          ${incog ? '<span class="badge incognito">Incognito</span>' : ''}
-          <span>⭐ ${m.stars || 0}</span>
-          <span>🔥 ${m.streak || 0} day streak</span>
-        </div>
-      </article>`;
-  }).join('');
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function renderStreaks(s, room) {
-  const container = $('streakList');
-  if (!room || !(room.members || []).length) {
-    container.innerHTML = '<div class="empty">No room data yet. Join a room to start tracking streaks.</div>';
+function renderBuddies(s, room) {
+  const box = $('buddiesList');
+  if (!room || !room.members.length) {
+    box.innerHTML = '<div class="empty">Set a room code in Settings.</div>';
     return;
   }
-  const members = [...room.members].sort((a, b) => (b.streak || 0) - (a.streak || 0) || (b.todayMs || 0) - (a.todayMs || 0));
-  container.innerHTML = members.map((m, i) => {
-    const isMe = m.id === s.userId;
-    const stars = Math.max(0, m.stars || 0);
-    const starStr = stars > 0 ? '⭐'.repeat(Math.min(stars, 8)) + (stars > 8 ? ` +${stars-8}` : '') : '—';
-    const leader = i === 0 && (m.streak || 0) > 0;
+  box.innerHTML = [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0)).map(m => {
+    const me = m.id === s.userId;
+    const domain = (m.current && m.current.domain) || 'No activity';
+    const title = (m.current && m.current.title) || (m.online ? 'Active now' : `Seen ${fmtAgo(m.lastSeen)}`);
     return `
-      <div class="streak-card ${leader ? 'leader' : ''}">
-        <div class="streak-left">
-          <div class="streak-rank">${i + 1}</div>
-          <div style="min-width:0">
-            <div class="streak-name">${escapeHtml(m.name || 'Anonymous')}${isMe ? ' <span style="color:var(--ink-faint);font-weight:600">(you)</span>' : ''}</div>
-            <div class="streak-sub">${fmtDuration(m.todayMs || 0)} today</div>
-          </div>
+      <div class="item ${me ? 'me' : ''}">
+        <div class="item-head">
+          <div class="who"><span class="avatar">${esc(initial(m.name))}</span><div>
+            <strong>${esc(m.name || 'Anonymous')}${me ? ' (you)' : ''}</strong>
+            <small class="${m.online ? 'on' : ''}">${m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`}</small>
+          </div></div>
+          <strong class="time">${fmtDuration(m.todayMs || 0)}</strong>
         </div>
-        <div class="streak-right">
-          <div class="streak-count">${m.streak || 0}<span>days</span></div>
-          <div class="stars-row" title="${stars} star(s)">${starStr}</div>
+        <div class="activity"><span>${esc(domain)}</span><small>${esc(title)}</small></div>
+        <div class="tags">
+          <span>${esc((m.current && m.current.browser) || 'Browser')}</span>
+          ${m.current && m.current.incognito ? '<span>Incognito</span>' : ''}
+          <span>★ ${m.stars || 0}</span>
+          <span>🔥 ${m.streak || 0}</span>
         </div>
       </div>`;
   }).join('');
+}
+
+function renderMessageTargets(s, room) {
+  const sel = $('messageTo');
+  const prev = sel.value;
+  const others = ((room && room.members) || []).filter(m => m.id !== s.userId);
+  sel.innerHTML = ['<option value="all">Everyone</option>']
+    .concat(others.map(m => `<option value="${esc(m.id)}">${esc(m.name || 'Anonymous')}</option>`))
+    .join('');
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderStreaks(s, room) {
+  const box = $('streakList');
+  if (!room || !room.members.length) {
+    box.innerHTML = '<div class="empty">No room data yet.</div>';
+    return;
+  }
+  box.innerHTML = [...room.members]
+    .sort((a, b) => (b.streak || 0) - (a.streak || 0) || (b.todayMs || 0) - (a.todayMs || 0))
+    .map((m, i) => `
+      <div class="item streak ${i === 0 && m.streak ? 'leader' : ''}">
+        <div class="rank">${i + 1}</div>
+        <div class="grow"><strong>${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</strong><small>${fmtDuration(m.todayMs || 0)} today</small></div>
+        <div class="right"><strong>${m.streak || 0}d</strong><small>${'★'.repeat(Math.min(m.stars || 0, 8)) || '—'}</small></div>
+      </div>`).join('');
+}
+
+function money(amount, currency) {
+  const n = Number(amount) || 0;
+  const cur = String(currency || 'USD').toUpperCase();
+  const symbols = { USD: '$', EUR: '€', GBP: '£', INR: '₹', JPY: '¥' };
+  const value = n % 1 ? n.toFixed(2) : String(n);
+  return symbols[cur] ? `${symbols[cur]}${value}` : `${value} ${cur}`;
 }
 
 function renderTreats(s, room) {
   const members = (room && room.members) || [];
   const treats = (room && room.treats) || [];
-  const myId = s.userId;
-
-  // form selects
-  const fromSel = $('treatFrom');
-  const toSel = $('treatTo');
-  const prevFrom = fromSel.value;
-  const prevTo = toSel.value;
+  const from = $('treatFrom');
+  const to = $('treatTo');
+  const prevFrom = from.value;
+  const prevTo = to.value;
   const options = members.length
-    ? members.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || 'Anonymous')}${m.id === myId ? ' (you)' : ''}</option>`).join('')
-    : '<option value="">Join a room first</option>';
-  fromSel.innerHTML = options;
-  toSel.innerHTML = options;
-  // defaults: from = me, to = other
+    ? members.map(m => `<option value="${esc(m.id)}">${esc(m.name || 'Anonymous')}${m.id === s.userId ? ' (you)' : ''}</option>`).join('')
+    : '<option value="">Join a room</option>';
+  from.innerHTML = options;
+  to.innerHTML = options;
   if (members.length) {
-    if (prevFrom && members.some(m => m.id === prevFrom)) fromSel.value = prevFrom;
-    else fromSel.value = myId;
-    if (prevTo && members.some(m => m.id === prevTo)) toSel.value = prevTo;
-    else {
-      const other = members.find(m => m.id !== myId);
-      toSel.value = other ? other.id : myId;
-    }
+    from.value = members.some(m => m.id === prevFrom) ? prevFrom : s.userId;
+    const other = members.find(m => m.id !== s.userId);
+    to.value = members.some(m => m.id === prevTo) ? prevTo : (other ? other.id : s.userId);
   }
 
-  // summary
-  let youOwe = 0;
-  let owedToYou = 0;
-  const currencyCounts = {};
+  let owe = 0;
+  let owed = 0;
+  let cur = 'USD';
   for (const t of treats) {
     if (t.status !== 'owed') continue;
-    const amt = Number(t.amount) || 0;
-    const cur = t.currency || 'USD';
-    if (t.from === myId) { youOwe += amt; currencyCounts[cur] = (currencyCounts[cur] || 0) + amt; }
-    if (t.to === myId) { owedToYou += amt; }
+    cur = t.currency || cur;
+    if (t.from === s.userId) owe += Number(t.amount) || 0;
+    if (t.to === s.userId) owed += Number(t.amount) || 0;
   }
-  // Simple display: show primary currency or just number
-  const primaryCurrency = Object.keys(currencyCounts)[0] || (treats[0] && treats[0].currency) || 'USD';
-  $('youOwe').textContent = formatMoney(youOwe, primaryCurrency);
-  $('owedToYou').textContent = formatMoney(owedToYou, primaryCurrency);
+  $('youOwe').textContent = money(owe, cur);
+  $('owedToYou').textContent = money(owed, cur);
 
-  // list
-  const list = $('treatList');
+  const box = $('treatList');
   if (!treats.length) {
-    list.innerHTML = '<div class="empty">No treats yet. A bet\'s only real when it\'s written down.</div>';
+    box.innerHTML = '<div class="empty">No treats yet.</div>';
     return;
   }
-  list.innerHTML = treats.map(t => {
-    const isPaid = t.status === 'paid';
-    const canAct = true; // anyone in room can mark paid/delete (friends trust)
-    return `
-      <div class="treat-item ${isPaid ? 'paid' : ''}">
-        <div class="treat-top">
-          <div class="treat-who">
-            ${escapeHtml(t.fromName || 'Someone')}
-            <span class="arrow">→</span>
-            ${escapeHtml(t.toName || 'Someone')}
-          </div>
-          <div class="treat-amount">${formatMoney(t.amount, t.currency || 'USD')}</div>
-        </div>
-        ${t.note ? `<p class="treat-note">${escapeHtml(t.note)}</p>` : ''}
-        <div class="treat-bottom">
-          <span class="treat-date">${fmtDate(t.createdAt)}</span>
-          <div class="treat-actions">
-            <span class="status-tag ${isPaid ? 'paid' : 'owed'}">${isPaid ? 'Paid' : 'Owed'}</span>
-            ${canAct ? `
-              <button class="btn ghost small" data-action="toggle-treat" data-id="${escapeHtml(t.id)}" data-status="${isPaid ? 'owed' : 'paid'}">${isPaid ? 'Undo' : 'Mark paid'}</button>
-              <button class="btn ghost small danger" data-action="delete-treat" data-id="${escapeHtml(t.id)}" title="Delete">✕</button>
-            ` : ''}
-          </div>
-        </div>
-      </div>`;
-  }).join('');
-}
-
-function formatMoney(amount, currency) {
-  const n = Number(amount) || 0;
-  const cur = (currency || 'USD').toUpperCase();
-  // simple formatting; avoid Intl issues for unknown codes
-  const symbols = { USD: '$', EUR: '€', GBP: '£', INR: '₹', JPY: '¥', CAD: '$', AUD: '$' };
-  const sym = symbols[cur];
-  const num = n % 1 === 0 ? String(n) : n.toFixed(2);
-  if (sym) return `${sym}${num}`;
-  return `${num} ${cur}`;
+  box.innerHTML = treats.map(t => `
+    <div class="item treat ${t.status === 'paid' ? 'paid' : ''}">
+      <div class="item-head">
+        <strong>${esc(t.fromName || 'Someone')} → ${esc(t.toName || 'Someone')}</strong>
+        <strong class="time">${money(t.amount, t.currency)}</strong>
+      </div>
+      ${t.note ? `<small>${esc(t.note)}</small>` : ''}
+      <div class="tags">
+        <span>${fmtDate(t.createdAt)}</span>
+        <span class="${t.status === 'paid' ? 'on' : ''}">${t.status}</span>
+        <button class="link" data-action="toggle" data-id="${esc(t.id)}" data-status="${t.status === 'paid' ? 'owed' : 'paid'}">${t.status === 'paid' ? 'Undo' : 'Paid'}</button>
+        <button class="link danger" data-action="delete" data-id="${esc(t.id)}">Delete</button>
+      </div>
+    </div>`).join('');
 }
 
 function renderSettings(s) {
-  // Only set values if the user isn't actively typing (avoid clobbering)
   const active = document.activeElement;
   if (active !== $('nameInput')) $('nameInput').value = s.name || '';
   if (active !== $('roomInput')) $('roomInput').value = s.roomCode || '';
-  if (active !== $('serverInput')) $('serverInput').value = s.serverUrl || 'ws://localhost:8787';
   $('trackingToggle').checked = s.trackingEnabled !== false;
 }
 
 async function refresh() {
   try {
-    const status = await sendMsg({ type: 'get_status' });
-    if (status && status.ok) render(status);
-  } catch (e) {
-    console.error(e);
-  }
+    const data = await send({ type: 'get_status' });
+    if (data && data.ok) render(data);
+  } catch {}
 }
 
-// Settings form
-$('settingsForm').addEventListener('submit', async (e) => {
+$('settingsForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const name = $('nameInput').value.trim() || 'Me';
-  const roomCode = $('roomInput').value.trim().toUpperCase();
-  const serverUrl = $('serverInput').value.trim() || 'ws://localhost:8787';
-  const trackingEnabled = $('trackingToggle').checked;
-  const res = await sendMsg({ type: 'save_settings', name, roomCode, serverUrl, trackingEnabled });
-  if (res && res.ok) {
-    showMsg($('settingsMsg'), roomCode ? 'Saved. Connecting to room…' : 'Saved.');
-    await refresh();
-  } else {
-    showMsg($('settingsMsg'), (res && res.error) || 'Could not save.', true);
-  }
+  const res = await send({
+    type: 'save_settings',
+    name: $('nameInput').value.trim() || 'Me',
+    roomCode: $('roomInput').value.trim().toUpperCase(),
+    trackingEnabled: $('trackingToggle').checked
+  });
+  msg($('settingsMsg'), res && res.ok ? 'Saved.' : (res && res.error) || 'Could not save.', !(res && res.ok));
+  await refresh();
+});
+
+$('genRoomBtn').addEventListener('click', () => {
+  const words = ['FOCUS', 'GRIND', 'SHIP', 'FLOW', 'SPRINT'];
+  $('roomInput').value = `${words[Math.floor(Math.random() * words.length)]}-${Math.floor(100 + Math.random() * 900)}`;
 });
 
 $('syncNowBtn').addEventListener('click', async () => {
   $('syncNowBtn').textContent = 'Syncing…';
-  await sendMsg({ type: 'sync_now' });
+  await send({ type: 'sync_now' });
   await refresh();
-  $('syncNowBtn').textContent = 'Sync now';
-  showMsg($('settingsMsg'), 'Synced.');
+  $('syncNowBtn').textContent = 'Sync';
+  msg($('settingsMsg'), 'Synced.');
 });
 
-$('genRoomBtn').addEventListener('click', () => {
-  const words = ['FOCUS', 'GRIND', 'SHIP', 'DEEP', 'FLOW', 'HUSTLE', 'SPRINT'];
-  const w = words[Math.floor(Math.random() * words.length)];
-  const n = Math.floor(100 + Math.random() * 900);
-  $('roomInput').value = `${w}-${n}`;
+$('installUpdateBtn').addEventListener('click', async () => {
+  const btn = $('installUpdateBtn');
+  btn.disabled = true;
+  btn.textContent = 'Downloading…';
+  const res = await send({ type: 'download_update' });
+  btn.disabled = false;
+  btn.textContent = 'Download';
+  if (res && res.ok) {
+    updateDismissed = true;
+    $('updateBanner').hidden = true;
+    msg($('settingsMsg'), 'Downloaded. Drag the ZIP onto chrome://extensions.');
+  } else {
+    const error = (res && res.error) || 'Could not download';
+    $('updateText').textContent = `Download failed: ${error}`;
+    msg($('settingsMsg'), error, true);
+    await refresh();
+  }
 });
 
-// Treat form
-$('treatForm').addEventListener('submit', async (e) => {
+$('dismissUpdateBtn').addEventListener('click', () => {
+  updateDismissed = true;
+  renderUpdate(status && status.state.updateAvailable);
+});
+
+$('messageForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = $('messageText').value.trim();
+  if (!text) {
+    msg($('messageMsg'), 'Type a message first.', true);
+    return;
+  }
+  const res = await send({ type: 'send_message', to: $('messageTo').value, text });
+  if (res && res.ok) $('messageText').value = '';
+  msg($('messageMsg'), res && res.ok ? 'Sent.' : (res && res.error) || 'Could not send.', !(res && res.ok));
+});
+
+$('treatForm').addEventListener('submit', async e => {
   e.preventDefault();
   const from = $('treatFrom').value;
   const to = $('treatTo').value;
   const amount = parseFloat($('treatAmount').value);
-  const currency = $('treatCurrency').value.trim().toUpperCase() || 'USD';
-  const note = $('treatNote').value.trim();
-
-  if (!from || !to) { showMsg($('treatMsg'), 'Join a room first.', true); return; }
-  if (from === to) { showMsg($('treatMsg'), 'Pick two different people.', true); return; }
-  if (!(amount > 0)) { showMsg($('treatMsg'), 'Enter an amount.', true); return; }
-
-  const members = (currentStatus && currentStatus.state && currentStatus.state.lastRoomState && currentStatus.state.lastRoomState.members) || [];
-  const toMember = members.find(m => m.id === to);
-  const fromMember = members.find(m => m.id === from);
-  const res = await sendMsg({ type: 'add_treat', from, fromName: fromMember ? fromMember.name : 'Someone', to, toName: toMember ? toMember.name : 'Friend', amount, currency, note });
+  if (!from || !to || from === to || !(amount > 0)) {
+    msg($('treatMsg'), 'Pick two people and an amount.', true);
+    return;
+  }
+  const members = (status && status.state.lastRoomState && status.state.lastRoomState.members) || [];
+  const res = await send({
+    type: 'add_treat',
+    from,
+    fromName: (members.find(m => m.id === from) || {}).name || 'Someone',
+    to,
+    toName: (members.find(m => m.id === to) || {}).name || 'Someone',
+    amount,
+    currency: $('treatCurrency').value.trim().toUpperCase() || 'USD',
+    note: $('treatNote').value.trim()
+  });
   if (res && res.ok) {
     $('treatAmount').value = '';
     $('treatNote').value = '';
-    showMsg($('treatMsg'), 'Treat added to the ledger.');
-    await refresh();
-  } else {
-    showMsg($('treatMsg'), (res && res.error) || 'Could not add treat.', true);
   }
+  msg($('treatMsg'), res && res.ok ? 'Added.' : (res && res.error) || 'Could not add.', !(res && res.ok));
+  await refresh();
 });
 
-// Treat actions (delegate)
-$('treatList').addEventListener('click', async (e) => {
+$('treatList').addEventListener('click', async e => {
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
-  const action = btn.dataset.action;
-  const id = btn.dataset.id;
-  if (action === 'toggle-treat') {
-    await sendMsg({ type: 'update_treat', treatId: id, status: btn.dataset.status });
-    await refresh();
-  } else if (action === 'delete-treat') {
-    if (confirm('Delete this treat from the ledger?')) {
-      await sendMsg({ type: 'delete_treat', treatId: id });
-      await refresh();
-    }
+  if (btn.dataset.action === 'toggle') {
+    await send({ type: 'update_treat', treatId: btn.dataset.id, status: btn.dataset.status });
+  } else if (btn.dataset.action === 'delete') {
+    await send({ type: 'delete_treat', treatId: btn.dataset.id });
   }
+  await refresh();
 });
 
-// Live refresh while popup is open
-refresh();
+(async () => {
+  try { await send({ type: 'check_update', silent: true }); } catch {}
+  await refresh();
+})();
 setInterval(refresh, 2000);

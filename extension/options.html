@@ -3,59 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Webtime Buddies Settings</title>
+  <title>Webtime Buddies</title>
+  <link rel="stylesheet" href="popup.css" />
   <style>
-    body { margin:0; font-family: "Avenir Next","Avenir","Segoe UI",sans-serif; background:#F6F1E8; color:#1E2B24; }
-    .wrap { max-width: 720px; margin: 40px auto; padding: 0 20px; }
-    .card { background:#FBF8F2; border:1px solid #D9D0C0; border-radius:16px; padding:24px; box-shadow:0 1px 2px rgba(30,43,36,.04); }
-    h1 { margin:0 0 6px 0; font-size:32px; letter-spacing:-0.01em; }
-    h1 span { font-family: "Iowan Old Style","Palatino",Georgia,serif; font-style:italic; color:#3E5A4A; font-weight:500; }
-    .eyebrow { margin:0 0 6px 0; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#2F6B4F; }
-    p { line-height:1.7; color:#5C6A62; }
-    .step { margin-top:18px; padding-top:18px; border-top:1px solid #E6DED0; }
-    .step h2 { margin:0 0 6px 0; font-size:15px; color:#1E2B24; }
-    code { background:#EBE3D5; padding:2px 6px; border-radius:5px; font-size:12px; }
-    .note { background:#E6EFE9; border:1px solid #CFE0D6; border-radius:10px; padding:14px; color:#3E5A4A; margin-top:18px; font-size:14px; }
-    a { color:#2F6B4F; }
+    body { width: 680px; min-height: 0; }
+    .wrap { padding: 6px; }
+    h2 { margin: 0; font-size: 18px; }
+    p { color: var(--muted); line-height: 1.6; }
+    code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+    .step { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .step strong { color: var(--green); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="card">
-      <p class="eyebrow">Setup</p>
-      <h1>Webtime <span>Buddies</span></h1>
-      <p>Track web time with a friend, see what each other is working on, build a streak, and settle the bet with the built-in treat counter.</p>
-
-      <div class="step">
-        <h2>1. Install the extension</h2>
-        <p>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>, <code>brave://extensions</code>). Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the <code>extension</code> folder.</p>
-      </div>
-
-      <div class="step">
-        <h2>2. Allow incognito (for the "browser detector" + tracking in incognito)</h2>
-        <p>On the extension's details page, turn on <strong>Allow in Incognito</strong>. Browsers require this to be a manual user action for privacy reasons — an extension cannot force it on. Once you enable it, Webtime Buddies will detect and report incognito sessions to your room just like normal windows.</p>
-      </div>
-
-      <div class="step">
-        <h2>3. Run the sync server</h2>
-        <p>The extension syncs through a tiny local/server app included in <code>server/</code>:</p>
-        <p><code>cd server && npm install && npm start</code></p>
-        <p>By default it listens on <code>ws://localhost:8787</code>. To use it across the internet, host it on a small VPS and point both buddies to the same <code>wss://your-server</code> URL.</p>
-      </div>
-
-      <div class="step">
-        <h2>4. Create a room</h2>
-        <p>Click the extension icon, open <strong>Settings</strong>, pick a name, generate a room code, and save. Share the room code and server URL with your friend. Both of you must use the same server and room code.</p>
-      </div>
-
-      <div class="step">
-        <h2>5. The bet</h2>
-        <p>Each day, the person who worked more time wins that day. Win 15 days in a row and you earn a ⭐ star. If someone loses the streak, log the treat they owe in the <strong>Treats</strong> tab. The ledger keeps track of who owes what and whether it's been paid.</p>
-      </div>
-
-      <div class="note">
-        <strong>Privacy:</strong> When tracking is enabled, the extension shares your active tab's domain/title, browser name, incognito status, and active time with people in your room via the server you configure. Only use it with people you trust.
-      </div>
+      <h2>Webtime <span>Buddies</span></h2>
+      <p>Track focus time together and settle the bet.</p>
+      <div class="step"><strong>1. Install</strong><p>Open <code>chrome://extensions</code>, enable Developer mode, and load the <code>extension</code> folder. To update, drag the downloaded ZIP onto that page.</p></div>
+      <div class="step"><strong>2. Connect</strong><p>In the popup, set your name and room code. The hosted server is already filled in. Share the room code with your friend.</p></div>
+      <div class="step"><strong>3. Incognito</strong><p>Enable <strong>Allow in Incognito</strong> on the extension details page if you want incognito tracking.</p></div>
     </div>
   </div>
 </body>
