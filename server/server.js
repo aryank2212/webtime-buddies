@@ -27,8 +27,25 @@ function loadDB() {
   }
 }
 
-function saveDB(db) {
-  writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+// Presence events arrive constantly, so writes are coalesced instead of hitting the disk each time.
+let saveTimer = null;
+function writeNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    writeFileSync(DB_PATH, JSON.stringify(db));
+  } catch (err) {
+    console.error('Could not save db:', err.message);
+  }
+}
+function saveDB() {
+  if (!saveTimer) saveTimer = setTimeout(writeNow, 3000);
+}
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    writeNow();
+    process.exit(0);
+  });
 }
 
 function todayKey(ts = Date.now()) {
@@ -59,6 +76,10 @@ function ensureMember(room, userId, name) {
       lastSeen: Date.now(),
       online: false,
       studying: false,
+      counting: false,
+      liveSince: null,
+      timeline: {},
+      sessions: {},
       current: { url: '', title: '', domain: '', browser: '', incognito: false, since: Date.now() },
       totals: {},
       dailyDomains: {},
@@ -71,6 +92,16 @@ function ensureMember(room, userId, name) {
     room.members[userId].lastSeen = Date.now();
   }
   return room.members[userId];
+}
+
+// "Today" is whatever day the clients report, so a server in another timezone still agrees with them.
+function roomDate(room) {
+  const cutoff = Date.now() - 18 * 3600 * 1000;
+  let best = '';
+  for (const m of Object.values(room.members)) {
+    if (m.lastDate && (m.lastSeen || 0) > cutoff && m.lastDate > best) best = m.lastDate;
+  }
+  return best || todayKey();
 }
 
 function dailyTotal(member, date) {
@@ -104,7 +135,7 @@ function computeStreaks(room) {
     }
     winnerByDate[date] = !tie && bestMs > 0 ? bestId : null;
   }
-  const today = todayKey();
+  const today = roomDate(room);
   for (const m of members) {
     let streak = 0;
     for (const d of sorted.filter(d => d <= today).reverse()) {
@@ -129,26 +160,67 @@ function computeStreaks(room) {
   }
 }
 
+const HISTORY_DAYS = 30;
+
+function publicMember(m, room) {
+  const live = !!m.online && !!m.studying;
+  return {
+    id: m.id,
+    name: m.name,
+    online: m.online,
+    studying: live,
+    counting: live && !!m.counting,
+    liveSince: live && m.counting ? m.liveSince : null,
+    domain: live ? (m.current && m.current.domain) || '' : '',
+    browser: live ? (m.current && m.current.browser) || '' : '',
+    lastSeen: m.lastSeen,
+    todayMs: dailyTotal(m, roomDate(room)),
+    totals: m.totals,
+    stars: m.stars || 0,
+    streak: m.streak || 0,
+    current: live ? { domain: (m.current && m.current.domain) || '', browser: (m.current && m.current.browser) || '', since: m.current && m.current.since } : { domain: '', browser: '', since: 0 }
+  };
+}
+
 function publicRoomState(room) {
   computeStreaks(room);
   return {
     code: room.code,
-    members: Object.values(room.members).map(m => ({
-      id: m.id,
-      name: m.name,
-      online: m.online,
-      studying: !!m.online && !!m.studying,
-      lastSeen: m.lastSeen,
-      current: m.online && m.studying ? { domain: (m.current && m.current.domain) || '', browser: (m.current && m.current.browser) || '', since: m.current && m.current.since } : { domain: '', browser: '', since: 0 },
-      todayMs: dailyTotal(m, todayKey()),
-      totals: m.totals,
-      stars: m.stars || 0,
-      streak: m.streak || 0
-    })),
+    members: Object.values(room.members).map(m => publicMember(m, room)),
+    today: roomDate(room),
     treats: room.treats.slice(-100).reverse(),
-    serverTime: Date.now(),
-    today: todayKey()
+    serverTime: Date.now()
   };
+}
+
+function historyFor(member, date) {
+  const days = Array.from(new Set([
+    ...Object.keys(member.dailyDomains || {}),
+    ...Object.keys(member.timeline || {}),
+    ...Object.keys(member.sessions || {})
+  ])).sort().reverse().slice(0, 14);
+  const sites = Object.entries((member.dailyDomains || {})[date] || {})
+    .map(([d, ms]) => ({ d, ms }))
+    .sort((a, b) => b.ms - a.ms);
+  return {
+    type: 'history',
+    userId: member.id,
+    date,
+    days,
+    totalMs: dailyTotal(member, date),
+    sites,
+    timeline: ((member.timeline || {})[date] || []).slice(-200),
+    sessions: (member.sessions || {})[date] || [],
+    serverTime: Date.now()
+  };
+}
+
+function pruneHistory(member) {
+  const cutoff = todayKey(Date.now() - HISTORY_DAYS * 86400000);
+  for (const bag of [member.dailyDomains, member.timeline, member.sessions]) {
+    if (!bag) continue;
+    for (const d of Object.keys(bag)) if (d < cutoff) delete bag[d];
+  }
 }
 
 // Room codes act as the only password, so they are never listed anywhere.
@@ -255,13 +327,55 @@ const server = createServer((req, res) => {
   res.end('Not found');
 });
 
+function cleanDomain(value) {
+  const d = String(value || '').toLowerCase().trim().slice(0, 100);
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(d) ? d : '';
+}
+
+function streakSnapshot(room) {
+  computeStreaks(room);
+  return Object.values(room.members).map(m => `${m.id}:${m.streak || 0}:${m.stars || 0}`).join('|');
+}
+
+// Sends just the changed member. A full room state goes out only if streaks or stars moved.
+function announce(roomCode, room, member, before) {
+  const after = streakSnapshot(room);
+  const payload = after !== before
+    ? { type: 'room_state', room: publicRoomState(room) }
+    : { type: 'member', member: publicMember(member, room), serverTime: Date.now() };
+  send(roomCode, payload);
+}
+
+function send(roomCode, payload) {
+  const text = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    if (client.readyState === 1 && client._roomCode === roomCode) client.send(text);
+  }
+}
+
 const wss = new WebSocketServer({ server });
 
+// Drop dead connections so a closed laptop never looks like it is still studying.
+const heartbeat = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client._alive === false) {
+      client.terminate();
+      continue;
+    }
+    client._alive = false;
+    try { client.ping(); } catch {}
+  }
+}, 30000);
+wss.on('close', () => clearInterval(heartbeat));
+
 wss.on('connection', ws => {
+  ws._alive = true;
+  ws.on('pong', () => { ws._alive = true; });
   ws._roomCode = null;
   ws._userId = null;
 
   ws.on('message', raw => {
+    ws._alive = true;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -280,6 +394,10 @@ wss.on('connection', ws => {
       const room = ensureRoom(db, roomCode);
       const member = ensureMember(room, userId, name);
       member.online = true;
+      // The client re-announces its real state right after joining.
+      member.studying = false;
+      member.counting = false;
+      member.liveSince = null;
       member.lastSeen = Date.now();
       ws._roomCode = roomCode;
       ws._userId = userId;
@@ -290,7 +408,7 @@ wss.on('connection', ws => {
       });
       recentJoins.length = Math.min(recentJoins.length, 50);
       console.log('join', name, recentJoins[0].version);
-      saveDB(db);
+      saveDB();
       ws.send(JSON.stringify({ type: 'joined', room: publicRoomState(room), userId }));
       broadcast(roomCode);
       return;
@@ -309,37 +427,84 @@ wss.on('connection', ws => {
     const member = room.members[ws._userId];
     if (!member) return;
 
-    if (msg.type === 'activity') {
-      const date = msg.date || todayKey();
-      const deltaMs = Math.max(0, Math.min(Number(msg.deltaMs) || 0, 600000));
+    // Event-driven presence: sent only when something changes (start, stop, pause, resume, new site),
+    // plus a small flush while studying. Viewers tick the clock locally from `liveSince`, so no
+    // per-second traffic is ever needed.
+    if (msg.type === 'presence' || msg.type === 'activity') {
+      const now = Date.now();
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(msg.date)) ? msg.date : todayKey();
+      const deltaMs = Math.max(0, Math.min(Number(msg.deltaMs) || 0, 4 * 3600 * 1000));
+      const studying = msg.studying === true;
+      const counting = studying && msg.counting !== false;
+      const wasStudying = member.studying;
+      const before = streakSnapshot(room);
+
       if (deltaMs > 0) {
         member.totals[date] = (member.totals[date] || 0) + deltaMs;
         member.dailyDomains[date] = member.dailyDomains[date] || {};
-        const domain = (msg.current && msg.current.domain) || 'unknown';
-        member.dailyDomains[date][domain] = (member.dailyDomains[date][domain] || 0) + deltaMs;
+        const sites = msg.sites && typeof msg.sites === 'object' ? Object.entries(msg.sites).slice(0, 40) : [];
+        let credited = 0;
+        for (const [d, ms] of sites) {
+          const domain = cleanDomain(d);
+          const amount = Math.max(0, Math.min(Number(ms) || 0, deltaMs));
+          if (!domain || !amount || credited + amount > deltaMs) continue;
+          member.dailyDomains[date][domain] = (member.dailyDomains[date][domain] || 0) + amount;
+          credited += amount;
+        }
+        const rest = deltaMs - credited;
+        if (rest > 0) member.dailyDomains[date]['(other)'] = (member.dailyDomains[date]['(other)'] || 0) + rest;
       }
-      member.studying = msg.studying === true;
-      if (msg.current) {
-        // Only the domain is kept: no URLs, no page titles, nothing from private windows.
-        member.current = {
-          url: '',
-          title: '',
-          domain: String(msg.current.domain || '').slice(0, 200),
-          browser: String(msg.current.browser || '').slice(0, 60),
-          incognito: false,
-          since: msg.current.since || Date.now()
-        };
+      if (Array.isArray(msg.visits)) {
+        member.timeline[date] = member.timeline[date] || [];
+        for (const v of msg.visits.slice(0, 60)) {
+          const domain = cleanDomain(v && v.d);
+          const ms = Math.max(0, Math.min(Number(v && v.ms) || 0, 4 * 3600 * 1000));
+          const t = Number(v && v.t) || now;
+          if (domain && ms) member.timeline[date].push({ d: domain, t, ms });
+        }
+        if (member.timeline[date].length > 300) member.timeline[date] = member.timeline[date].slice(-300);
       }
-      member.lastSeen = Date.now();
+      if (msg.session && Number(msg.session.ms) > 0) {
+        member.sessions[date] = member.sessions[date] || [];
+        member.sessions[date].push({
+          start: Number(msg.session.start) || now,
+          end: Number(msg.session.end) || now,
+          ms: Math.min(Number(msg.session.ms) || 0, 24 * 3600 * 1000)
+        });
+        member.sessions[date] = member.sessions[date].slice(-50);
+      }
+
+      member.studying = studying;
+      member.counting = counting;
+      member.liveSince = counting ? now : null;
+      member.current = {
+        url: '',
+        title: '',
+        domain: studying ? cleanDomain(msg.domain || (msg.current && msg.current.domain)) : '',
+        browser: studying ? String(msg.browser || (msg.current && msg.current.browser) || '').slice(0, 60) : '',
+        incognito: false,
+        since: Number(msg.since) || now
+      };
+      member.lastSeen = now;
+      member.lastDate = date;
       member.online = true;
-      saveDB(db);
-      broadcast(ws._roomCode);
+      if (!wasStudying || deltaMs > 0) pruneHistory(member);
+      saveDB();
+      announce(ws._roomCode, room, member, before);
+      return;
+    }
+
+    if (msg.type === 'history_request') {
+      const target = room.members[String(msg.userId || member.id)];
+      if (!target) return;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(msg.date)) ? msg.date : todayKey();
+      ws.send(JSON.stringify(historyFor(target, date)));
       return;
     }
 
     if (msg.type === 'set_name') {
       member.name = String(msg.name || member.name).trim().slice(0, 40);
-      saveDB(db);
+      saveDB();
       broadcast(ws._roomCode);
       return;
     }
@@ -374,7 +539,7 @@ wss.on('connection', ws => {
         status: 'owed',
         createdAt: Date.now()
       });
-      saveDB(db);
+      saveDB();
       broadcast(ws._roomCode);
       return;
     }
@@ -384,7 +549,7 @@ wss.on('connection', ws => {
       if (treat) {
         if (msg.status === 'paid' || msg.status === 'owed') treat.status = msg.status;
         if (typeof msg.note === 'string') treat.note = String(msg.note).slice(0, 140);
-        saveDB(db);
+        saveDB();
         broadcast(ws._roomCode);
       }
       return;
@@ -392,7 +557,7 @@ wss.on('connection', ws => {
 
     if (msg.type === 'delete_treat') {
       room.treats = room.treats.filter(t => t.id !== msg.treatId);
-      saveDB(db);
+      saveDB();
       broadcast(ws._roomCode);
       return;
     }
@@ -404,14 +569,19 @@ wss.on('connection', ws => {
 
   ws.on('close', () => {
     if (ws._roomCode && ws._userId && db.rooms[ws._roomCode]) {
-      const member = db.rooms[ws._roomCode].members[ws._userId];
-      if (member) {
+      const room = db.rooms[ws._roomCode];
+      const member = room.members[ws._userId];
+      // Another tab/connection of the same person may still be open.
+      const stillOnline = Array.from(wss.clients).some(c => c !== ws && c.readyState === 1 && c._roomCode === ws._roomCode && c._userId === ws._userId);
+      if (member && !stillOnline) {
         member.online = false;
         member.studying = false;
+        member.counting = false;
+        member.liveSince = null;
         member.current = { url: '', title: '', domain: '', browser: '', incognito: false, since: Date.now() };
         member.lastSeen = Date.now();
-        saveDB(db);
-        broadcast(ws._roomCode);
+        saveDB();
+        send(ws._roomCode, { type: 'member', member: publicMember(member, room), serverTime: Date.now() });
       }
     }
   });

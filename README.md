@@ -45,12 +45,12 @@ Open the **Buddies** tab, pick a buddy (or Everyone), type a message and send. I
 
 The extension checks `extension/manifest.json` on the `main` branch of this repo every 6 hours and on popup open. The update banner only appears when the version on GitHub is newer than the installed one. A GitHub Action rebuilds `dist/webtime-buddies.zip` whenever `extension/**` changes on `main`; the banner's Download button fetches that ZIP. To ship an update: bump `version` in `extension/manifest.json`, push to `main`, then drag the downloaded ZIP onto `chrome://extensions`.
 
-## Studying and privacy
+## Studying, live sync and privacy
 
-- Time is only counted between **Start studying** and **Stop studying**, while the browser is focused and you are not idle. Nothing is tracked or shared outside a session.
-- Buddies see that you are studying, your counted time and, if **Show my live site** is on, the website name only. Never the full URL, the page title, or anything from a private window.
-- Room codes are the only thing keeping strangers out. Use the Generate button for a long random code and do not share it publicly. The server no longer lists room codes anywhere.
-- The extension no longer asks for access to all sites.
+- Time is only counted between **Start studying** and **Stop studying**, while you are active in the browser. Nothing is tracked or shared outside a session.
+- While you study, your buddies see in real time that you are studying, a live clock of your study time today, the site you are on (name only, clickable) and a history of the sites you visited that day, your sessions and a visit log. Private windows are never recorded, and full URLs and page titles are never sent. Outside a session nothing about what you do is shared.
+- Sync is event-driven: the extension sends a small message only when something changes (start, stop, pause, resume, a new site) plus a one-minute flush. Buddies' clocks tick locally from a timestamp, so no per-second traffic is needed, and the server sends only the member that changed.
+- Room codes are the only thing keeping strangers out. Use the Generate button for a long random code and do not share it publicly. The server never lists room codes.
 
 ## Self-updating
 

@@ -6,11 +6,16 @@ const GITHUB_ZIP_URL = 'https://raw.githubusercontent.com/aryank2212/webtime-bud
 const REPORT_ALARM = 'wtb-report';
 const UPDATE_ALARM = 'wtb-update';
 const IDLE_THRESHOLD_SEC = 60;
-const MAX_TICK_MS = 90 * 1000;
+const MAX_TICK_MS = 5 * 60 * 1000;
+const PING_MS = 25 * 1000;
+const MIN_VISIT_MS = 3000;
 
 let ws = null;
 let wsReady = false;
 let reconnectTimer = null;
+let pingTimer = null;
+let lastSig = '';
+let msgLock = Promise.resolve();
 let current = {
   url: '',
   title: '',
@@ -48,8 +53,9 @@ function domainFromUrl(url) {
 
 async function getState() {
   const data = await chrome.storage.local.get([
-    'userId', 'name', 'roomCode', 'studying', 'studySince', 'sessionMs', 'shareActivity',
-    'tickAt', 'pendingMs', 'pendingDomain', 'localTotals',
+    'userId', 'name', 'roomCode', 'studying', 'studySince', 'sessionMs', 'counting', 'lastDomain',
+    'tickAt', 'pendingMs', 'pendingSites', 'pendingVisits', 'openVisit', 'localTotals', 'localVisits', 'localSessions',
+    'clockOffset',
     'starsSeen', 'updateAvailable', 'lastUpdateCheck', 'updateError',
     'lastRoomState', 'lastSyncAt', 'lastError'
   ]);
@@ -60,7 +66,11 @@ async function getState() {
   data.studying = !!data.studying;
   data.sessionMs = data.sessionMs || 0;
   data.pendingMs = data.pendingMs || 0;
-  if (data.shareActivity === undefined) data.shareActivity = true;
+  data.counting = !!data.counting;
+  data.pendingSites = data.pendingSites || {};
+  data.pendingVisits = data.pendingVisits || [];
+  data.localVisits = data.localVisits || {};
+  data.localSessions = data.localSessions || {};
   if (!data.name) data.name = 'Me';
   if (!data.localTotals) data.localTotals = {};
   if (!data.roomCode) data.roomCode = '';
@@ -94,22 +104,40 @@ async function refreshCurrentTab() {
   } catch {}
 }
 
-async function isUserActive(popupOpen = false) {
-  // While our popup is open the user is clearly in the browser, but Chrome reports the window as unfocused.
-  if (!popupOpen) {
+// Returns whether the person is really at the browser right now.
+async function readActivity(popupOpen = false) {
+  const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
+  let focused = popupOpen; // While our popup is open the user is in the browser, though Chrome reports it unfocused.
+  if (!focused) {
     try {
       const win = await chrome.windows.getLastFocused();
-      if (!win || !win.focused) return false;
-    } catch {
-      return false;
-    }
+      focused = !!(win && win.focused);
+    } catch {}
   }
-  const idleState = await new Promise(resolve => chrome.idle.queryState(IDLE_THRESHOLD_SEC, resolve));
-  return idleState === 'active';
+  return { active: focused && idleState === 'active', idle: idleState !== 'active' };
 }
 
-// Time only counts while a study session is running, the browser is focused and the user isn't idle.
-// Serialized so the alarm and the popup can't count the same interval twice.
+function pruneDays(bag, keep = 14) {
+  const keys = Object.keys(bag).sort();
+  while (keys.length > keep) delete bag[keys.shift()];
+}
+
+// Finishes the page visit that is currently open and queues it for sync and local history.
+function closeVisit(patch, state) {
+  const open = patch.openVisit !== undefined ? patch.openVisit : state.openVisit;
+  if (open && open.ms >= MIN_VISIT_MS) {
+    patch.pendingVisits = (patch.pendingVisits || state.pendingVisits).concat(open).slice(-60);
+    const visits = patch.localVisits || state.localVisits;
+    const day = todayKey(open.t);
+    visits[day] = (visits[day] || []).concat(open).slice(-300);
+    pruneDays(visits);
+    patch.localVisits = visits;
+  }
+  patch.openVisit = null;
+}
+
+// Time only counts while a study session is running and the person is active in the browser.
+// Serialized so alarms, events and the popup can't count the same interval twice.
 function tick(popupOpen = false) {
   const run = tickLock.then(() => tickNow(popupOpen));
   tickLock = run.catch(() => {});
@@ -123,23 +151,102 @@ async function tickNow(popupOpen) {
   const patch = { tickAt: now };
   let counting = false;
   if (state.studying) {
+    const before = state.lastDomain == null ? null : state.lastDomain;
     await refreshCurrentTab();
-    counting = await isUserActive(popupOpen);
-    if (counting && elapsed > 0) {
-      const totals = state.localTotals || {};
-      addToTotals(totals, current.domain, elapsed);
-      patch.localTotals = totals;
-      patch.sessionMs = state.sessionMs + elapsed;
-      patch.pendingMs = state.pendingMs + elapsed;
-      patch.pendingDomain = shareDomain(state) ? current.domain : '';
+    const domain = current.incognito ? '' : current.domain;
+    const act = await readActivity(popupOpen);
+    counting = act.active;
+    // If we were counting during the interval, it counts, even when the person has just left.
+    let credit = 0;
+    if (state.counting && elapsed > 0) {
+      credit = counting ? elapsed : Math.max(0, elapsed - (act.idle ? IDLE_THRESHOLD_SEC * 1000 : 0));
     }
+    const creditDomain = before == null ? domain : before;
+    if (credit > 0) {
+      const totals = state.localTotals;
+      addToTotals(totals, creditDomain, credit);
+      patch.localTotals = totals;
+      patch.sessionMs = state.sessionMs + credit;
+      patch.pendingMs = state.pendingMs + credit;
+      if (creditDomain) {
+        patch.pendingSites = { ...state.pendingSites, [creditDomain]: (state.pendingSites[creditDomain] || 0) + credit };
+        const open = state.openVisit;
+        patch.openVisit = open && open.d === creditDomain ? { ...open, ms: open.ms + credit } : { d: creditDomain, t: now - credit, ms: credit };
+        if (open && open.d !== creditDomain) {
+          closeVisit(patch, state);
+          patch.openVisit = { d: creditDomain, t: now - credit, ms: credit };
+        }
+      }
+    }
+    if (!counting || domain !== creditDomain) {
+      const merged = { ...state, ...patch };
+      closeVisit(patch, merged);
+    }
+    patch.lastDomain = domain;
+    patch.counting = counting;
   }
   await chrome.storage.local.set(patch);
   return counting;
 }
 
-function shareDomain(state) {
-  return state.studying && state.shareActivity && !current.incognito;
+async function noteClock(serverTime) {
+  if (!serverTime) return;
+  const offset = serverTime - Date.now();
+  const { clockOffset } = await chrome.storage.local.get('clockOffset');
+  if (clockOffset === undefined || Math.abs(clockOffset - offset) > 750) await chrome.storage.local.set({ clockOffset: offset });
+}
+
+async function handleServerMessage(event) {
+  let msg;
+  try {
+    msg = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (msg.type === 'pong') {
+    await noteClock(msg.t);
+    return;
+  }
+  if (msg.type === 'joined' || msg.type === 'room_state') {
+    await noteClock(msg.room && msg.room.serverTime);
+    await chrome.storage.local.set({ lastRoomState: msg.room, lastSyncAt: Date.now(), lastError: null });
+    const s = await getState();
+    const me = (msg.room.members || []).find(m => m.id === s.userId);
+    if (me) {
+      const seen = s.starsSeen || 0;
+      if ((me.stars || 0) > seen) {
+        await chrome.storage.local.set({ starsSeen: me.stars || 0 });
+        if (seen > 0) {
+          chrome.notifications.create({
+            type: 'basic',
+            iconUrl: 'icons/icon128.png',
+            title: 'Star earned',
+            message: `You now have ${me.stars} star(s).`
+          });
+        }
+      }
+    }
+    return;
+  }
+  if (msg.type === 'member') {
+    // A single buddy changed: patch just that entry instead of re-sending the whole room.
+    await noteClock(msg.serverTime);
+    const { lastRoomState: room } = await chrome.storage.local.get('lastRoomState');
+    if (!room) return;
+    const members = (room.members || []).slice();
+    const idx = members.findIndex(m => m.id === msg.member.id);
+    if (idx >= 0) members[idx] = msg.member; else members.push(msg.member);
+    await chrome.storage.local.set({ lastRoomState: { ...room, members }, lastSyncAt: Date.now(), lastError: null });
+    return;
+  }
+  if (msg.type === 'history') {
+    const { histories = {} } = await chrome.storage.local.get('histories');
+    histories[msg.userId] = { ...msg, receivedAt: Date.now() };
+    await chrome.storage.local.set({ histories });
+    return;
+  }
+  if (msg.type === 'message') await showIncomingMessage(msg);
+  if (msg.type === 'error') await chrome.storage.local.set({ lastError: msg.message });
 }
 
 async function connectWS() {
@@ -166,43 +273,20 @@ async function connectWS() {
       name: s.name || 'Me',
       version: chrome.runtime.getManifest().version
     }));
-    sendActivity(true).catch(() => {});
+    lastSig = '';
+    syncPresence(true).catch(() => {});
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+    }, PING_MS);
   };
 
-  ws.onmessage = async event => {
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    if (msg.type === 'pong') {
-      await chrome.storage.local.set({ lastError: null });
-    }
-    if (msg.type === 'joined' || msg.type === 'room_state') {
-      await chrome.storage.local.set({ lastRoomState: msg.room, lastSyncAt: Date.now(), lastError: null });
-      const s = await getState();
-      const me = (msg.room.members || []).find(m => m.id === s.userId);
-      if (me) {
-        const seen = s.starsSeen || 0;
-        if ((me.stars || 0) > seen) {
-          await chrome.storage.local.set({ starsSeen: me.stars || 0 });
-          if (seen > 0) {
-            chrome.notifications.create({
-              type: 'basic',
-              iconUrl: 'icons/icon128.png',
-              title: 'Star earned',
-              message: `You now have ${me.stars} star(s).`
-            });
-          }
-        }
-      }
-    }
-    if (msg.type === 'message') await showIncomingMessage(msg);
-    if (msg.type === 'error') await chrome.storage.local.set({ lastError: msg.message });
+  ws.onmessage = event => {
+    msgLock = msgLock.then(() => handleServerMessage(event)).catch(() => {});
   };
 
   ws.onclose = () => {
+    clearInterval(pingTimer);
     wsReady = false;
     ws = null;
     chrome.storage.local.set({ lastError: 'Connection closed; retrying' }).catch(() => {});
@@ -237,49 +321,74 @@ function scheduleReconnect() {
   }, 5000);
 }
 
-// Buddies only ever see: whether you're studying, your counted time, and (if you allow it) the site's domain.
-// Never the full URL, the page title, or anything from a private window.
-async function sendActivity(force = false) {
+// Buddies see whether you're studying, your counted time, and the sites you visit while studying.
+// Never the full URL, the page title, or anything from a private window. Outside a study session
+// nothing at all is sent about what you do.
+// Sent only when something changes (start, stop, pause, resume, new site) and as a one-minute flush.
+async function syncPresence(force = false, session = null) {
   const state = await getState();
   if (!state.roomCode) return;
   if (!wsReady || !ws || ws.readyState !== WebSocket.OPEN) {
     connectWS();
-    if (!force) return;
+    return;
   }
-  if (!wsReady || !ws || ws.readyState !== WebSocket.OPEN) return;
-  const deltaMs = state.pendingMs;
-  if (deltaMs <= 0 && !force) return;
-  const sharing = shareDomain(state) && !!current.domain;
+  const domain = state.studying && !current.incognito ? (state.lastDomain || '') : '';
+  const sig = `${state.studying}|${state.counting}|${domain}`;
+  const hasData = state.pendingMs > 0 || state.pendingVisits.length > 0 || session;
+  if (!force && sig === lastSig && !hasData) return;
   try {
     ws.send(JSON.stringify({
-      type: 'activity',
+      type: 'presence',
       date: todayKey(),
-      deltaMs,
       studying: state.studying,
-      current: {
-        url: '',
-        title: '',
-        domain: sharing ? current.domain : '',
-        browser: sharing ? current.browser : '',
-        incognito: false,
-        since: state.studying ? (state.studySince || Date.now()) : Date.now()
-      }
+      counting: state.studying && state.counting,
+      domain,
+      browser: state.studying ? current.browser : '',
+      since: state.studying ? (state.studySince || Date.now()) : Date.now(),
+      deltaMs: state.pendingMs,
+      sites: state.pendingSites,
+      visits: state.pendingVisits,
+      session
     }));
-    await chrome.storage.local.set({ pendingMs: 0, pendingDomain: '' });
+    lastSig = sig;
+    await chrome.storage.local.set({ pendingMs: 0, pendingSites: {}, pendingVisits: [] });
   } catch {}
+}
+
+// Called by browser events: credit the time up to now, then tell buddies if anything changed.
+async function onActivityEvent() {
+  await tick();
+  await syncPresence(false);
 }
 
 async function setStudying(on) {
   const state = await getState();
   if (on === state.studying) return;
+  const now = Date.now();
   if (on) {
-    await chrome.storage.local.set({ studying: true, studySince: Date.now(), sessionMs: 0, tickAt: Date.now(), pendingMs: 0 });
+    await refreshCurrentTab();
+    await chrome.storage.local.set({
+      studying: true, studySince: now, sessionMs: 0, tickAt: now, counting: true,
+      lastDomain: current.incognito ? '' : current.domain,
+      pendingMs: 0, pendingSites: {}, pendingVisits: [], openVisit: null
+    });
+    await syncPresence(true);
   } else {
-    await tick(); // flush the last stretch before stopping
-    await chrome.storage.local.set({ studying: false, studySince: null, tickAt: Date.now() });
+    await tick(true); // credit the last stretch before stopping
+    const fresh = await getState();
+    const patch = {};
+    closeVisit(patch, fresh);
+    const session = fresh.sessionMs > 0 ? { start: fresh.studySince || now, end: now, ms: fresh.sessionMs } : null;
+    const sessions = fresh.localSessions;
+    if (session) {
+      const day = todayKey(session.start);
+      sessions[day] = (sessions[day] || []).concat(session).slice(-50);
+      pruneDays(sessions);
+    }
+    await chrome.storage.local.set({ ...patch, localSessions: sessions });
+    await chrome.storage.local.set({ studying: false, counting: false, studySince: null, lastDomain: null, tickAt: now });
+    await syncPresence(true, session);
   }
-  await refreshCurrentTab();
-  await sendActivity(true);
 }
 
 function isNewerThanInstalled(info) {
@@ -441,7 +550,7 @@ async function handleMessage(msg) {
           sessionMs: state.sessionMs,
           counting,
           tickAt: state.tickAt || Date.now(),
-          shareActivity: state.shareActivity,
+          clockOffset: state.clockOffset || 0,
           localTotals: state.localTotals,
           lastRoomState: state.lastRoomState || null,
           lastSyncAt: state.lastSyncAt || null,
@@ -472,10 +581,29 @@ async function handleMessage(msg) {
     case 'stop_study':
       await setStudying(false);
       return { ok: true };
-    case 'set_share':
-      await chrome.storage.local.set({ shareActivity: !!msg.value });
-      await sendActivity(true);
-      return { ok: true };
+    case 'get_history': {
+      const state = await getState();
+      const date = msg.date || todayKey();
+      if (!msg.userId || msg.userId === state.userId) {
+        const totals = state.localTotals[date] || { totalMs: 0, domains: {} };
+        const visits = (state.localVisits[date] || []).slice(-200);
+        const open = date === todayKey() && state.openVisit && state.studying ? [state.openVisit] : [];
+        const days = Array.from(new Set([...Object.keys(state.localTotals), ...Object.keys(state.localVisits)])).sort().reverse().slice(0, 14);
+        return {
+          ok: true,
+          history: {
+            userId: state.userId, date, days, totalMs: totals.totalMs,
+            sites: Object.entries(totals.domains).map(([d, ms]) => ({ d, ms })).sort((a, b) => b.ms - a.ms),
+            timeline: visits.concat(open), sessions: state.localSessions[date] || []
+          }
+        };
+      }
+      if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'history_request', userId: msg.userId, date }));
+        return { ok: true, pending: true };
+      }
+      return { ok: false, error: 'Not connected' };
+    }
     case 'connect':
       await connectWS();
       return { ok: true };
@@ -516,8 +644,8 @@ async function handleMessage(msg) {
       }
       return { ok: false, error: 'Not connected' };
     case 'sync_now':
-      await tick();
-      await sendActivity(true);
+      await tick(true);
+      await syncPresence(true);
       return { ok: true };
     case 'check_update':
       return { ok: true, info: await checkForUpdate(!msg.silent) };
@@ -535,34 +663,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true;
 });
 
-chrome.windows.onFocusChanged.addListener(windowId => {
-  if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshCurrentTab().then(() => { current.since = Date.now(); });
-});
-
-chrome.tabs.onActivated.addListener(() => {
-  refreshCurrentTab().then(() => { current.since = Date.now(); });
-});
+// Everything below is event-driven: time is credited and buddies are told the moment something changes.
+chrome.windows.onFocusChanged.addListener(() => { onActivityEvent().catch(() => {}); });
+chrome.tabs.onActivated.addListener(() => { onActivityEvent().catch(() => {}); });
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (tab.active && (changeInfo.url || changeInfo.title)) {
-    if (tab.incognito) return;
-    if (changeInfo.url) {
-      current.url = changeInfo.url;
-      current.domain = domainFromUrl(changeInfo.url);
-      current.since = Date.now();
-    }
-    if (changeInfo.title) current.title = changeInfo.title;
-  }
+  if (tab.active && changeInfo.url && !tab.incognito) onActivityEvent().catch(() => {});
 });
+chrome.idle.setDetectionInterval(IDLE_THRESHOLD_SEC);
+chrome.idle.onStateChanged.addListener(() => { onActivityEvent().catch(() => {}); });
 
 chrome.alarms.create(REPORT_ALARM, { periodInMinutes: 1 });
 chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 360 });
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === REPORT_ALARM) {
+    // Safety net: flush counted time and reconnect if the connection dropped.
     await tick();
-    await sendActivity(false);
-    if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'ping' }));
-    }
+    await syncPresence(false);
   }
   if (alarm.name === UPDATE_ALARM) await checkForUpdate(true);
 });

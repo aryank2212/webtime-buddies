@@ -288,3 +288,47 @@ input, select { transition: border-color 0.3s, box-shadow 0.3s, background 0.3s,
 
 /* Must beat the generic .glass { position: relative } above */
 .dock.glass { position: fixed; overflow: visible; }
+
+/* Live note */
+.live-note { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border-radius: 16px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line); font-size: 11.5px; color: var(--muted); text-align: center; transition: color 0.4s, background 0.4s; }
+.live-note .dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #6c6f78; }
+.live-note.on { color: var(--text); background: rgba(70, 224, 143, 0.1); }
+.live-note.on .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: breathe 2.4s ease-in-out infinite; }
+
+/* Buddy rows with history */
+.buddy { padding: 0; }
+.buddy .item-head { padding: 13px 15px; cursor: pointer; border-radius: 22px; outline: none; }
+.buddy .item-head:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.time-col { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.chev { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.45s var(--spring); }
+.buddy.open .chev { transform: rotate(180deg); }
+.avatar.paused::after { background: var(--warn); animation: none; }
+.hist { padding: 2px 15px 15px; border-top: 1px solid var(--line); animation: rise 0.5s var(--ease) both; }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin: 12px 0 10px; padding-bottom: 2px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: 0 0 auto; border: 1px solid var(--line); background: var(--glass-soft); color: var(--muted); padding: 5px 11px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; transition: background 0.3s, color 0.3s, transform 0.3s var(--spring); }
+.chip:hover { color: var(--text); }
+.chip:active { transform: scale(0.94); }
+.chip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.hist-total { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--muted); }
+.hist-total strong { font-size: 20px; color: var(--text); letter-spacing: -0.02em; }
+.hist-title { margin: 14px 0 6px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.hist-empty { padding: 14px 0 4px; font-size: 12px; color: var(--muted); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { padding: 4px 10px; border-radius: 999px; background: var(--glass-soft); border: 1px solid var(--line); font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; }
+.site-row { margin-bottom: 9px; }
+.site-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.site-meta span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2fcf80, #5cf0a2); animation: grow 0.8s var(--ease) both; transform-origin: left; }
+@keyframes grow { from { transform: scaleX(0); } }
+.visits { display: flex; flex-direction: column; gap: 2px; }
+.visit { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.visit .when { flex: 0 0 62px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+.visit .dur { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+.site-link.small { font-size: 12px; margin: 0; }
+.buddy:hover { transform: none; }
+.time-col .time { min-width: 62px; text-align: right; }
+
+/* Entrance animation plays once; later re-renders (expanding a row, live updates) stay still */
+.list[data-settled] > * { animation: none; }

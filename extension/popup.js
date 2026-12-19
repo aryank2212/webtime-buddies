@@ -160,11 +160,10 @@ function render(data) {
   $('currentSite').textContent = !s.studying
     ? 'Nothing is tracked or shared right now.'
     : (s.current && s.current.incognito ? 'Private window: not recorded' : (site || 'Counting study time'));
-  const share = $('shareToggle');
-  if (document.activeElement !== share) share.checked = s.shareActivity !== false;
-  $('shareHint').textContent = s.shareActivity === false
-    ? 'Buddies only see that you are studying.'
-    : 'Only the website name, never the page or title.';
+  $('liveNote').classList.toggle('on', !!s.studying);
+  $('liveNoteText').textContent = s.studying
+    ? 'Live: buddies see your time and the sites you visit while you study.'
+    : 'Not studying: nothing is tracked or shared.';
   bump($('myStreak'), String(me ? (me.streak || 0) : 0));
   bump($('myStars'), String(me ? (me.stars || 0) : 0));
   bump($('roomCount'), String(room ? room.members.length : 0));
@@ -179,21 +178,70 @@ function render(data) {
   renderSettings(s);
 }
 
+// Time counted since the background last credited the session (capped, in case the worker was asleep).
+function liveGap(s) {
+  return Math.min(Math.max(Date.now() - (s.tickAt || fetchedAt), 0), 5 * 60 * 1000);
+}
+
 function sessionNow() {
   const s = status && status.state;
   if (!s || !s.studying) return 0;
-  return s.sessionMs + (s.counting ? Date.now() - fetchedAt : 0);
+  return s.sessionMs + (s.counting ? liveGap(s) : 0);
 }
 
 function localToday(s) {
   const key = todayKey();
   const base = (s.localTotals && s.localTotals[key] && s.localTotals[key].totalMs) || 0;
-  return base + (s.studying && s.counting ? Date.now() - fetchedAt : 0);
+  return base + (s.studying && s.counting ? liveGap(s) : 0);
 }
 
-function todayKey() {
-  const d = new Date();
+function todayKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const openRows = new Set();
+const histDate = {};
+let histories = {};
+let selfHist = null;
+
+function siteLink(domain, cls = 'site-link') {
+  // Buddy-supplied text: only ever link plain hostnames.
+  if (!domain || !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(domain)) return `<span>${esc(domain || '')}</span>`;
+  return `<a class="${cls}" href="https://${esc(domain)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(domain)}">${esc(domain)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
+}
+
+function fmtTime(ts) {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+function dayLabel(date) {
+  if (date === todayKey()) return 'Today';
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (date === todayKey(y)) return 'Yesterday';
+  const [yy, mm, dd] = date.split('-').map(Number);
+  return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function renderHistory(m, isMe) {
+  const h = isMe ? selfHist : histories[m.id];
+  if (!h || (histDate[m.id] && h.date !== histDate[m.id])) return '<div class="hist-empty">Loading history…</div>';
+  const chips = (h.days && h.days.length ? h.days : [h.date]).map(d =>
+    `<button type="button" class="chip ${d === h.date ? 'on' : ''}" data-date="${esc(d)}">${esc(dayLabel(d))}</button>`).join('');
+  const top = (h.sites || []).filter(x => x.d !== '(other)').slice(0, 8);
+  const max = Math.max(1, ...top.map(x => x.ms));
+  const sites = top.length ? top.map(x => `
+      <div class="site-row"><div class="site-meta">${siteLink(x.d, 'site-link small')}<span>${fmtDuration(x.ms)}</span></div>
+      <div class="bar"><i style="width:${Math.max(4, Math.round(x.ms / max * 100))}%"></i></div></div>`).join('')
+    : '<div class="hist-empty">No sites recorded.</div>';
+  const visits = [...(h.timeline || [])].reverse().slice(0, 14).map(v => `
+      <div class="visit"><span class="when">${fmtTime(v.t)}</span>${siteLink(v.d, 'site-link small')}<span class="dur">${fmtDuration(v.ms)}</span></div>`).join('');
+  const sessions = (h.sessions || []).map(x => `<span class="pill">${fmtTime(x.start)}–${fmtTime(x.end)} · ${fmtDuration(x.ms)}</span>`).join('');
+  return `
+    <div class="chips">${chips}</div>
+    <div class="hist-total"><span>Studied</span><strong>${fmtDuration(h.totalMs || 0)}</strong></div>
+    ${sessions ? `<div class="hist-title">Sessions</div><div class="pills">${sessions}</div>` : ''}
+    <div class="hist-title">Sites</div>${sites}
+    ${visits ? `<div class="hist-title">Visit log</div><div class="visits">${visits}</div>` : ''}`;
 }
 
 function renderBuddies(s, room) {
@@ -202,27 +250,54 @@ function renderBuddies(s, room) {
     setHtml(box, '<div class="empty">Set a room code in Settings.</div>');
     return;
   }
-  setHtml(box, [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0)).map(m => {
+  const order = [...room.members].sort((a, b) => (b.todayMs || 0) - (a.todayMs || 0));
+  setHtml(box, order.map(m => {
     const me = m.id === s.userId;
-    const domain = m.current && m.current.domain;
-    const live = !!m.studying;
-    const state = live ? 'Studying' : (m.online ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`);
-    // Buddy-supplied text: only link plain hostnames, never anything else.
-    const site = live && domain && /^[a-z0-9.-]+$/i.test(domain)
-      ? `<a class="site-link" href="https://${esc(domain)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(domain)}">${esc(domain)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`
-      : '';
+    const studying = me ? !!s.studying : !!m.studying;
+    const counting = me ? !!(s.studying && s.counting) : !!m.counting;
+    const domain = me ? (s.studying && s.current && !s.current.incognito ? s.current.domain : '') : m.domain;
+    const state = studying ? (counting ? 'Studying' : 'Paused') : (m.online || me ? 'Online' : `Seen ${fmtAgo(m.lastSeen)}`);
+    const open = openRows.has(m.id);
     return `
-      <div class="item ${me ? 'me' : ''}">
-        <div class="item-head">
-          <div class="who"><span class="avatar ${live ? 'live' : ''}" style="background:${avatarColor(m.id)}">${esc(initial(m.name))}</span><div>
+      <div class="item buddy ${me ? 'me' : ''} ${open ? 'open' : ''}" data-id="${esc(m.id)}">
+        <div class="item-head" role="button" tabindex="0" aria-expanded="${open}">
+          <div class="who"><span class="avatar ${studying ? 'live' : ''} ${studying && !counting ? 'paused' : ''}" style="background:${avatarColor(m.id)}">${esc(initial(m.name))}</span><div>
             <strong>${esc(m.name || 'Anonymous')}${me ? ' (you)' : ''}</strong>
-            <small class="${live ? 'on' : ''}">${state}</small>
-            ${site}
+            <small class="${studying ? 'on' : ''}">${state}</small>
+            ${studying && domain ? siteLink(domain) : ''}
           </div></div>
-          <strong class="time">${fmtDuration(m.todayMs || 0)}</strong>
+          <div class="time-col"><strong class="time live-time" data-id="${esc(m.id)}" data-live="${counting ? 1 : 0}"></strong><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
         </div>
+        ${open ? `<div class="hist">${renderHistory(m, me)}</div>` : ''}
       </div>`;
   }).join(''));
+  tickLive();
+  if (!box.dataset.settled) setTimeout(() => { box.dataset.settled = '1'; }, 1000);
+}
+
+// Milliseconds studied today for a member, ticking forward locally between server updates.
+function liveMsFor(id) {
+  const s = status && status.state;
+  if (!s) return 0;
+  if (id === s.userId) return localToday(s);
+  const m = ((s.lastRoomState && s.lastRoomState.members) || []).find(x => x.id === id);
+  if (!m) return 0;
+  const gap = m.counting && m.liveSince ? Math.max(0, Date.now() + (s.clockOffset || 0) - m.liveSince) : 0;
+  return (m.todayMs || 0) + Math.min(gap, 4 * 3600 * 1000);
+}
+
+function tickLive() {
+  document.querySelectorAll('.live-time').forEach(el => {
+    const ms = liveMsFor(el.dataset.id);
+    el.textContent = el.dataset.live === '1' ? fmtClock(ms) : fmtDuration(ms);
+  });
+}
+
+async function loadHistory(id) {
+  const s = status && status.state;
+  if (!s) return;
+  const res = await send({ type: 'get_history', userId: id, date: histDate[id] || todayKey() });
+  if (res && res.history) selfHist = res.history;
 }
 
 function renderMessageTargets(s, room) {
@@ -319,7 +394,12 @@ function renderSettings(s) {
 async function refresh() {
   try {
     const data = await send({ type: 'get_status' });
-    if (data && data.ok) render(data);
+    const stored = await chrome.storage.local.get('histories');
+    histories = stored.histories || {};
+    if (data && data.ok) {
+      if (openRows.has(data.state.userId)) await loadHistory(data.state.userId);
+      render(data);
+    }
   } catch {}
 }
 
@@ -347,11 +427,6 @@ $('studyBtn').addEventListener('click', async () => {
   btn.disabled = true;
   await send({ type: status && status.state.studying ? 'stop_study' : 'start_study' });
   btn.disabled = false;
-  await refresh();
-});
-
-$('shareToggle').addEventListener('change', async e => {
-  await send({ type: 'set_share', value: e.target.checked });
   await refresh();
 });
 
@@ -445,12 +520,51 @@ $('treatList').addEventListener('click', async e => {
   try { await send({ type: 'check_update', silent: true }); } catch {}
   await refresh();
 })();
-setInterval(refresh, 3000);
+// Buddy changes arrive over the socket and land in storage: redraw the moment that happens.
+let refreshTimer = null;
+chrome.storage.onChanged.addListener(changes => {
+  if (!('lastRoomState' in changes || 'histories' in changes || 'studying' in changes || 'counting' in changes || 'lastDomain' in changes || 'updateAvailable' in changes || 'clockOffset' in changes)) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, 80);
+});
+setInterval(refresh, 8000); // local only: credits time
+// Open buddy histories are re-requested occasionally; everything else arrives by push.
 setInterval(() => {
-  if (!status || !status.state.studying) return;
-  $('timer').textContent = fmtClock(localToday(status.state));
-  $('sessionTime').textContent = fmtDuration(sessionNow());
+  const me = status && status.state.userId;
+  for (const id of openRows) if (id !== me) send({ type: 'get_history', userId: id, date: histDate[id] || todayKey() });
+}, 15000);
+setInterval(() => {
+  if (!status) return;
+  tickLive();
+  const s = status.state;
+  $('timer').textContent = fmtClock(localToday(s));
+  if (s.studying) $('sessionTime').textContent = fmtDuration(sessionNow());
 }, 1000);
+
+// Expand a buddy to see what they studied
+$('buddiesList').addEventListener('click', async e => {
+  const row = e.target.closest('.buddy');
+  if (!row || e.target.closest('a')) return;
+  const id = row.dataset.id;
+  const chip = e.target.closest('.chip');
+  if (chip) {
+    histDate[id] = chip.dataset.date;
+    delete histories[id];
+    selfHist = null;
+  } else if (e.target.closest('.item-head')) {
+    if (openRows.has(id)) openRows.delete(id); else openRows.add(id);
+  } else {
+    return;
+  }
+  if (openRows.has(id)) {
+    const me = status && status.state.userId === id;
+    if (me) await loadHistory(id); else send({ type: 'get_history', userId: id, date: histDate[id] || todayKey() });
+  }
+  if (status) render(status);
+});
+$('buddiesList').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('item-head')) { e.preventDefault(); e.target.click(); }
+});
 
 // Press ripple on anything tappable
 document.addEventListener('pointerdown', e => {
