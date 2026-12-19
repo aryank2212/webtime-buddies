@@ -39,7 +39,7 @@ Set `PORT`, `HOST`, or `PUBLIC_URL` via environment variables if needed.
 
 ## Messages
 
-Open the **Buddies** tab, pick a buddy (or Everyone), type a message and send. It pops up in a small window on their screen with a notification and a sound (`extension/sounds/message.mp4`; replace this file to change the sound). Messages are relayed live by the server and are not stored. The hosted server must be running the version of `server/server.js` that handles `message`.
+Open the **Buddies** tab, pick a buddy (or Everyone), type a message and send. It pops up in a small window on their screen with a notification and a sound (`extension/sounds/message.mp3`; replace this file to change the sound). Messages are relayed live by the server and are not stored. The hosted server must be running the version of `server/server.js` that handles `message`.
 
 ## Updates
 
