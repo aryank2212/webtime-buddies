@@ -154,10 +154,12 @@ function render(data) {
   hero.classList.toggle('idle', !!s.studying && !s.counting);
   $('heroLabel').textContent = s.studying ? (s.counting ? 'Studying' : 'Paused — away or in another app') : 'Ready to focus?';
   $('studyBtn').textContent = s.studying ? 'Stop studying' : 'Start studying';
-  $('timer').textContent = fmtClock(localToday(s));
+  const hovering = $('ringCenter').classList.contains('hover');
+  if (!hovering) $('timer').textContent = fmtClock(localToday(s));
+  renderHeroRing(s);
   $('sessionTime').textContent = s.studying ? fmtDuration(sessionNow()) : '—';
   const site = s.current && s.current.domain;
-  $('currentSite').textContent = !s.studying
+  if (!hovering) $('currentSite').textContent = !s.studying
     ? 'Nothing is tracked or shared right now.'
     : (s.current && s.current.incognito ? 'Private window: not recorded' : (site || 'Counting study time'));
   $('liveNote').classList.toggle('on', !!s.studying);
@@ -181,6 +183,35 @@ function render(data) {
 // Time counted since the background last credited the session (capped, in case the worker was asleep).
 function liveGap(s) {
   return Math.min(Math.max(Date.now() - (s.tickAt || fetchedAt), 0), 5 * 60 * 1000);
+}
+
+let heroRingKey = '';
+let heroItems = [];
+function renderHeroRing(s) {
+  const day = (s.localTotals && s.localTotals[todayKey()]) || { totalMs: 0, domains: {} };
+  const sites = Object.entries(day.domains || {}).map(([d, ms]) => ({ d, ms }));
+  heroItems = ringItems(sites, day.totalMs);
+  const round = heroItems.map(x => ({ ...x, ms: Math.round(x.ms / 5000) * 5000 }));
+  const svg = $('ring');
+  const key = JSON.stringify(round.map(x => [x.label, x.ms]));
+  if (key === heroRingKey && svg.dataset.built) return;
+  const first = !svg.dataset.built;
+  heroRingKey = key;
+  svg.dataset.built = '1';
+  svg.innerHTML = donutSvg(heroItems, 100) + '<circle class="sweep" id="sweep" cx="120" cy="120" r="116"/>';
+  if (first) {
+    svg.classList.add('draw');
+    setTimeout(() => svg.classList.remove('draw'), 1200);
+  }
+}
+
+// Seconds-hand arc around the outside while studying
+function updateSweep() {
+  const sweep = $('sweep');
+  if (!sweep) return;
+  const C = 2 * Math.PI * 116;
+  const frac = (Date.now() % 60000) / 60000;
+  sweep.setAttribute('stroke-dasharray', `${(frac * C).toFixed(1)} ${C.toFixed(1)}`);
 }
 
 function sessionNow() {
@@ -222,6 +253,40 @@ function dayLabel(date) {
   return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const PALETTE = ['#46e08f', '#5ab0ff', '#f7c978', '#c58bff', '#ff8fa3', '#2fd0c5'];
+const OTHER_COLOR = '#8a93a6';
+
+// Turns { d, ms } entries into donut segments (top sites + an "Other" slice).
+function ringItems(sites, totalMs) {
+  const named = (sites || []).filter(x => x.d && x.d !== '(other)' && x.ms > 0).sort((a, b) => b.ms - a.ms);
+  const top = named.slice(0, 6).map((x, i) => ({ label: x.d, ms: x.ms, color: PALETTE[i % PALETTE.length] }));
+  const used = top.reduce((n, x) => n + x.ms, 0);
+  const rest = Math.max(0, (totalMs || used) - used);
+  if (rest > 1000) top.push({ label: 'Other', ms: rest, color: OTHER_COLOR });
+  return top;
+}
+
+// Donut as SVG markup. Each segment carries its details so hovering can show them.
+function donutSvg(items, r) {
+  const C = 2 * Math.PI * r;
+  const total = items.reduce((n, x) => n + x.ms, 0);
+  let out = `<circle class="track" cx="120" cy="120" r="${r}"/>`;
+  if (total > 0) {
+    let cum = 0;
+    const gap = items.length > 1 ? 4 : 0;
+    items.forEach((x, i) => {
+      const len = Math.max(1, (x.ms / total) * C - gap);
+      out += `<circle class="seg" cx="120" cy="120" r="${r}" stroke="${x.color}" style="color:${x.color}" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-cum).toFixed(2)}" data-i="${i}" data-label="${esc(x.label)}" data-ms="${Math.round(x.ms)}" data-pct="${Math.round((x.ms / total) * 100)}" data-color="${x.color}"/>`;
+      cum += (x.ms / total) * C;
+    });
+  }
+  return out;
+}
+
+function legendHtml(items) {
+  return items.map(x => `<small><i style="background:${x.color}"></i>${esc(x.label)}</small>`).join('');
+}
+
 function renderHistory(m, isMe) {
   const h = isMe ? selfHist : histories[m.id];
   if (!h || (histDate[m.id] && h.date !== histDate[m.id])) return '<div class="hist-empty">Loading history…</div>';
@@ -236,8 +301,16 @@ function renderHistory(m, isMe) {
   const visits = [...(h.timeline || [])].reverse().slice(0, 14).map(v => `
       <div class="visit"><span class="when">${fmtTime(v.t)}</span>${siteLink(v.d, 'site-link small')}<span class="dur">${fmtDuration(v.ms)}</span></div>`).join('');
   const sessions = (h.sessions || []).map(x => `<span class="pill">${fmtTime(x.start)}–${fmtTime(x.end)} · ${fmtDuration(x.ms)}</span>`).join('');
+  const items = ringItems(h.sites, h.totalMs);
+  const ring = `
+    <div class="hist-ring" data-total="${Math.round(h.totalMs || 0)}">
+      <div class="ring-host"><svg class="ring" viewBox="0 0 240 240">${donutSvg(items, 100)}</svg></div>
+      <div class="hist-readout"><strong class="ro-big">${fmtDuration(h.totalMs || 0)}</strong><span class="ro-sub">${dayLabel(h.date)} · hover a slice</span>
+        <div class="legend">${legendHtml(items)}</div></div>
+    </div>`;
   return `
     <div class="chips">${chips}</div>
+    ${ring}
     <div class="hist-total"><span>Studied</span><strong>${fmtDuration(h.totalMs || 0)}</strong></div>
     ${sessions ? `<div class="hist-title">Sessions</div><div class="pills">${sessions}</div>` : ''}
     <div class="hist-title">Sites</div>${sites}
@@ -537,7 +610,8 @@ setInterval(() => {
   if (!status) return;
   tickLive();
   const s = status.state;
-  $('timer').textContent = fmtClock(localToday(s));
+  if (!$('ringCenter').classList.contains('hover')) $('timer').textContent = fmtClock(localToday(s));
+  updateSweep();
   if (s.studying) $('sessionTime').textContent = fmtDuration(sessionNow());
 }, 1000);
 
@@ -609,3 +683,36 @@ $('messageForm').addEventListener('submit', () => {
 });
 
 requestAnimationFrame(() => requestAnimationFrame(moveIndicator));
+
+// Hover a donut slice to read its details
+document.addEventListener('mouseover', e => {
+  const seg = e.target.closest && e.target.closest('.seg');
+  if (!seg) return;
+  const host = seg.closest('.ring-host');
+  const ms = Number(seg.dataset.ms);
+  if (host && host.id === 'ringWrap') {
+    $('ringCenter').classList.add('hover');
+    $('ringLabel').textContent = `${seg.dataset.label} · ${seg.dataset.pct}%`;
+    $('timer').textContent = fmtClock(ms);
+    $('currentSite').textContent = `${fmtDuration(ms)} of ${fmtDuration(heroItems.reduce((n, x) => n + x.ms, 0))} today`;
+  } else if (host) {
+    const box = host.closest('.hist-ring');
+    box.querySelector('.ro-big').textContent = fmtClock(ms);
+    box.querySelector('.ro-sub').textContent = `${seg.dataset.label} · ${seg.dataset.pct}%`;
+  }
+});
+document.addEventListener('mouseout', e => {
+  const seg = e.target.closest && e.target.closest('.seg');
+  if (!seg || (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.seg'))) return;
+  const host = seg.closest('.ring-host');
+  if (host && host.id === 'ringWrap') {
+    $('ringCenter').classList.remove('hover');
+    $('ringLabel').textContent = 'Studied today';
+    if (status) render(status);
+  } else if (host) {
+    const box = host.closest('.hist-ring');
+    const total = Number(box.dataset.total) || 0;
+    box.querySelector('.ro-big').textContent = fmtDuration(total);
+    box.querySelector('.ro-sub').textContent = 'hover a slice';
+  }
+});

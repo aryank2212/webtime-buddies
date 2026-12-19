@@ -36,9 +36,14 @@
         </div>
       </div>
 
-      <p class="eyebrow today-label">Studied today</p>
-      <p class="timer" id="timer">00:00:00</p>
-      <p class="site" id="currentSite">Nothing is tracked or shared right now.</p>
+      <div class="ring-wrap ring-host" id="ringWrap">
+        <svg class="ring" id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg>
+        <div class="ring-center" id="ringCenter">
+          <p class="eyebrow today-label" id="ringLabel">Studied today</p>
+          <p class="timer" id="timer">00:00:00</p>
+          <p class="site" id="currentSite">Nothing is tracked or shared right now.</p>
+        </div>
+      </div>
 
       <button class="cta" id="studyBtn" type="button">Start studying</button>
 

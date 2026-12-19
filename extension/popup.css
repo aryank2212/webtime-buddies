@@ -88,11 +88,11 @@ body::after { bottom: 40px; left: -110px; background: radial-gradient(circle, #3
 .today { text-align: right; }
 .today-time { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
 
-.today-label { margin: 18px 0 0; text-align: center; }
-.timer { margin: 4px 0 4px; font-size: 56px; line-height: 1; font-weight: 300; letter-spacing: -0.045em; text-align: center; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.28); transition: color 0.6s var(--ease), text-shadow 0.6s var(--ease); }
+.today-label { margin: 0; text-align: center; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timer { margin: 4px 0 4px; font-size: 34px; line-height: 1; font-weight: 300; letter-spacing: -0.045em; text-align: center; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.28); transition: color 0.6s var(--ease), text-shadow 0.6s var(--ease); }
 .hero.studying .timer { color: var(--text); text-shadow: 0 0 40px rgba(70, 224, 143, 0.35); }
 .hero.studying.idle .timer { color: rgba(255, 255, 255, 0.5); text-shadow: none; }
-.site { margin: 0 0 20px; text-align: center; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 0.3s; }
+.site { margin: 0; max-width: 150px; text-align: center; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 0.3s; }
 
 .cta { position: relative; overflow: hidden; width: 100%; padding: 15px; border: 0; border-radius: 20px; background: linear-gradient(180deg, #5cf0a2, #2fcf80); color: var(--accent-ink); font: inherit; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; cursor: pointer; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -2px 6px rgba(0, 120, 70, 0.25), 0 10px 24px -8px rgba(70, 224, 143, 0.55); transition: transform 0.35s var(--spring), box-shadow 0.35s var(--ease), background 0.5s var(--ease), color 0.4s; }
 .cta::after { content: ''; position: absolute; inset: 0 0 50% 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent); pointer-events: none; }
@@ -332,3 +332,31 @@ input, select { transition: border-color 0.3s, box-shadow 0.3s, background 0.3s,
 
 /* Entrance animation plays once; later re-renders (expanding a row, live updates) stay still */
 .list[data-settled] > * { animation: none; }
+
+/* Donut timer */
+.ring-wrap { position: relative; width: 232px; height: 232px; margin: 16px auto 18px; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; transform: rotate(-90deg); }
+.ring .track { fill: none; stroke: rgba(255, 255, 255, 0.07); stroke-width: 16; }
+.ring .seg { fill: none; stroke-width: 16; cursor: pointer; transition: stroke-width 0.35s var(--spring), opacity 0.3s, filter 0.3s; }
+.ring .seg:hover { stroke-width: 22; filter: drop-shadow(0 0 8px currentColor); }
+.ring:has(.seg:hover) .seg:not(:hover) { opacity: 0.3; }
+.ring.draw .seg { animation: seg-in 1s var(--ease) both; }
+@keyframes seg-in { from { stroke-dasharray: 0 999; } }
+.ring .sweep { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 2.5; stroke-linecap: round; opacity: 0; transition: opacity 0.5s; }
+.hero.studying .ring .sweep { opacity: 1; }
+.hero.studying.idle .ring .sweep { opacity: 0.25; }
+.ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; padding: 0 40px; }
+.ring-center.hover .timer { color: var(--text); text-shadow: none; animation: none; }
+.hero.studying .ring-center .timer { animation: none; }
+
+/* History donut */
+.hist-ring { display: flex; align-items: center; gap: 14px; margin: 12px 0 4px; }
+.hist-ring .ring-host { position: relative; width: 112px; height: 112px; flex: 0 0 112px; }
+.hist-ring .ring .track, .hist-ring .ring .seg { stroke-width: 12; }
+.hist-ring .ring .seg:hover { stroke-width: 17; }
+.hist-readout { min-width: 0; }
+.hist-readout strong { display: block; font-size: 20px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.hist-readout span { display: block; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; }
+.legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+.legend small { font-size: 10.5px; color: var(--muted); }
