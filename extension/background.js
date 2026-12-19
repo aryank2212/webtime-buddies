@@ -418,7 +418,7 @@ async function playMessageSound() {
       justification: 'Play a sound when a buddy sends a message'
     });
   }
-  await chrome.runtime.sendMessage({ type: 'play-sound', src: 'sounds/message.mp4' });
+  await chrome.runtime.sendMessage({ type: 'play-sound', src: 'sounds/message.mp3' });
 }
 
 function compareVersions(a, b) {
